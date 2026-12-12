@@ -213,8 +213,9 @@ def smoke(prefix, root, owner):
     version = run([cli, "--version"], env, root).stdout.strip()
     require(version == f"mnemed {metadata['version']}", "CLI/package version mismatch")
     require("--memory-config" in run([cli, "--help"], env, root).stdout, "CLI help missing configuration")
-    # The current hand-written MCP parser reports help as a nonzero usage result.
-    require("--memory-config" in run([mcp, "--help"], env, root, success=False).stderr,
+    require(run([mcp, "--version"], env, root).stdout.strip() == f"mneme-mcp {metadata['version']}",
+            "MCP/package version mismatch")
+    require("--memory-config" in run([mcp, "--help"], env, root).stdout,
             "MCP help missing configuration")
     for line in (prefix / "share/mneme/binary-sha256.txt").read_text().splitlines():
         expected, name = line.split()

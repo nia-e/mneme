@@ -467,7 +467,9 @@ def smoke(prefix, cli, client_prefix, root, model_cache=None):
         require(metadata.get(key) == helper.get(key), f"fixture CLI/package {key} mismatch")
     require(run([str(cli), "--version"], env, root).stdout.strip() == f"mnemed {metadata['version']}",
             "fixture CLI/package version mismatch")
-    help_text = run([str(mcp), "--help"], env, root, success=False).stderr
+    require(run([str(mcp), "--version"], env, root).stdout.strip() == f"mneme-mcp {metadata['version']}",
+            "MCP/package version mismatch")
+    help_text = run([str(mcp), "--help"], env, root).stdout
     require("--http" in help_text and "--capability-profile" in help_text, "MCP help missing replica options")
     source = migrate_fixture(cli, root / "source", env)
     db, generation = snapshot_replica(mcp, source, root, env, metadata["version"])
