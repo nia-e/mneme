@@ -19,7 +19,7 @@ crate for every operation.
 | `mneme-config`, `mneme-store-client` | Workspace selection and grants; configured routing, owner identity, operation budgets and source-qualified cache reads |
 | `mneme-library`, `mneme-mcp-client` | Explicit multi-owner read coordination and remote client transport |
 | `mnemed`, `mneme-mcp`, `mneme-tui` | CLI, MCP and interactive presentation |
-| `integrations/codex`, `integrations/albedo`, `integrations/workshop` | Harness hooks, opt-in project recall, librarian orchestration and workshop lifecycle |
+| `integrations/codex`, `integrations/albedo`, `integrations/workshop` | Harness hooks, native Albedo memory and tools, librarian orchestration and workshop lifecycle |
 | `mneme-eval`, `mneme-vsa` | Evaluation and isolated projection research |
 
 The key constraint is semantic ownership: frontends must not independently

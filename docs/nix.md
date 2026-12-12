@@ -30,6 +30,16 @@ Outputs are declared for `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`.
 Only `x86_64-linux` has been built and smoke-tested. The two AArch64 outputs
 remain unverified; an output being present is not build evidence.
 
+## Harness packages
+
+- [Albedo](../integrations/albedo/README.md) can be installed from its own
+  flake with Mneme as the default memory extension. Import the package into
+  `home.packages` for the intended user. No login service or extra owner.
+- [Codex](../integrations/codex/README.md) can bind its device launcher once
+  to a fixed profile command with `stable_hooks.py bind --command`. Put
+  versioned helpers in the package, not in the trusted hook recipe. A compatible
+  profile switch then changes what runs on the next event without a trust edit.
+
 ## Build and develop
 
 From a clean Git checkout containing the flake and lock file:

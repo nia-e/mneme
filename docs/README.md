@@ -19,6 +19,7 @@ New to Mneme? Start with [installation and a first session](../README.md).
 | Guide | Use it to |
 | --- | --- |
 | [Codex integration](../integrations/codex/README.md) | Set up project recall and optional background recording |
+| [Albedo integration](../integrations/albedo/README.md) | Use Mneme as native memory, with session core, prompt recall and explicit tools |
 | [Background-state transition](background-session-transition.md) | Prepare explicit adoption of retained worker state without resetting history |
 | [Claude Code capture](../integrations/claude/README.md) | Prepare and review optional capture-only hooks; retain external recall/core wiring |
 | [Nix client package](nix.md) | Build remote clients and use per-user Home Manager configuration |

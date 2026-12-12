@@ -81,7 +81,7 @@ def card(entry, lane, db_id):
     return {**item, **semantic_model_time_fields(entry)}
 
 
-def render(store, context):
+def render(store, context, *, notice=NOTICE, budget=MAX_CONTEXT, seen=frozenset()):
     # Never deliver the separate core lane or lose an edition ID to truncation.
     lanes = ("primary", "episodes", "expansions")
     if (context["schema"] != "mneme.context.v7" or type(context["partial"]) is not bool
@@ -95,7 +95,9 @@ def render(store, context):
     report = {"store": store.name, "db_id": store.db_id, "native_partial": context["partial"],
               "retrieval_partial": context["retrieval"]["partial"],
               "episode_search": context["episodic_retrieval"]["state"], "omitted_by_hook": total}
-    room = MAX_CONTEXT - len(NOTICE.encode()) - len(encoded(report))
+    room = budget - len(notice.encode()) - len(encoded(report))
+    if room < 0:
+        raise ValueError("insufficient space for context report")
     lines = []
     missing = object()
     for row in zip_longest(*(context[lane] for lane in lanes), fillvalue=missing):
@@ -103,11 +105,27 @@ def render(store, context):
             if entry is missing:
                 continue
             line = encoded(card(entry, lane, store.db_id))
+            # A core note may also rank in the ordinary semantic lanes. Only
+            # elide an exact, complete summary already in this session's core.
+            if (seen and lane != "episodes" and "touchstone" not in entry and entry["summary"]["complete"]
+                    and (store.name, entry["id"], entry["summary"]["text"]) in seen):
+                continue
             if len(line) + 1 <= room:
                 lines.append(line)
                 room -= len(line) + 1
     report["omitted_by_hook"] -= len(lines)
-    return NOTICE + b"\n".join([encoded(report), *lines]).decode()
+    return notice + b"\n".join([encoded(report), *lines]).decode()
+
+
+def task_context(store, text, *, operation="context", timeout, notice=NOTICE, budget=MAX_CONTEXT, seen=frozenset()):
+    """One canonical, identity-guarded read under the owner's configured tag filter."""
+    from store_registry import NativeClient
+    arguments = {"text": text, "expected_db_id": store.db_id}
+    retrieval = store.native_binding["entry"]["store"].get("retrieval")
+    if retrieval is not None:
+        arguments["tags"] = retrieval["tags"]
+    client = NativeClient(store, operation=operation, max_total_bytes=512 * 1024, timeout=timeout)
+    return render(store, client.call_tool("recall_context", arguments), notice=notice, budget=budget, seen=seen)
 
 
 def recall(cue: Cue, config: Path, cli: Path):
@@ -125,17 +143,10 @@ def recall(cue: Cue, config: Path, cli: Path):
         store = selected.named(selected.snapshot["read_default"])
         if not store.is_project or store not in selected.context or not store.read.enabled:
             raise ValueError("no project context grant")
-        arguments = {"text": cue.text, "expected_db_id": store.db_id}
-        retrieval = store.native_binding["entry"]["store"].get("retrieval")
-        if retrieval is not None:
-            arguments["tags"] = retrieval["tags"]
-        client = registry.NativeClient(store, operation="context", max_total_bytes=512 * 1024,
-                                       timeout=registry.native_selection_remaining())
         try:
-            context = client.call_tool("recall_context", arguments)
+            text = task_context(store, cue.text, timeout=registry.native_selection_remaining())
         except McpError as error:
             raise ValueError("project owner unavailable") from error
-        text = render(store, context)
         selected.revalidate(operation="context", store_name=store.name)
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 

@@ -1,0 +1,14 @@
+name = "mneme"
+version = "0.1.0"
+description = "Native Mneme memory for Albedo"
+target = "erlang"
+gleam = ">= 1.19.0"
+
+# package.nix links the consuming daemon's libraries here.
+[dependencies]
+albedo_bytes = { path = "lib/albedo_bytes" }
+albedo_model = { path = "lib/albedo_model" }
+albedo_ports = { path = "lib/albedo_ports" }
+albedo_sdk = { path = "lib/albedo_sdk" }
+gleam_json = ">= 3.1.0 and < 4.0.0"
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"

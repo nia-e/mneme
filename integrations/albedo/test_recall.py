@@ -8,10 +8,9 @@ import unittest
 from unittest.mock import patch
 
 import recall
+from albedo_test_support import DB_ID, context, entry, reply, selection
 
 
-FIXTURES = Path(__file__).resolve().parents[2] / "crates/mneme-present/tests/fixtures"
-DB_ID = "0000000000000000000000002T"
 ARGS = ["recall.py", "--config", "/test/memory.toml", "--cli", "/test/mnemed"]
 
 
@@ -20,19 +19,10 @@ class RecallTests(unittest.TestCase):
         self.event = {"hook_event_name": "UserPromptSubmit", "session_id": "test-session",
                       "transcript_path": "", "permission_mode": "default", "cwd": str(Path.cwd()),
                       "prompt": "mneme: lookup cue 🦋\nDo not send this to Mneme."}
-        self.entry = {
-            "name": "lantern",
-            "store": {"id": DB_ID, "owner": {"db": "notes"}, "active": {"workspace": "project"},
-                      "retrieval": {"tags": ["approved"]}},
-            "eligible": {"read": True, "context": True, "write": False, "core": False,
-                         "recall": False, "record": False, "maintenance": False},
-        }
-        self.selected = {"schema": "mneme.config-selection.v1", "digest": "a" * 64, "config": {},
-                         "active": [self.entry], "cwd": self.event["cwd"], "read_default": "lantern",
-                         "project": {"configured": True, "root": self.event["cwd"]}}
-        self.context = json.loads((FIXTURES / "mixed.context.json").read_bytes())
-        self.reply = {"schema": "mneme.config-call.v1", "store": "lantern", "result": self.context,
-                      "selection_digest": self.selected["digest"], "ok": True, "work": {"decoded_bytes": 2048}}
+        self.entry = entry()
+        self.selected = selection(self.entry)
+        self.context = context()
+        self.reply = reply(self.entry, self.context)
 
     def invoke(self, *, event=None, argv=None, responses=None):
         raw = json.dumps(self.event if event is None else event).encode()
