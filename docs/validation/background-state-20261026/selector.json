@@ -1,0 +1,1867 @@
+{
+  "declared_classes": [
+    "public-interface",
+    "capability",
+    "transport-package",
+    "storage-admission",
+    "storage-publication",
+    "stale-writer-compatibility"
+  ],
+  "downstream_routing": [],
+  "errors": [],
+  "omissions": [],
+  "path_attestations": [
+    {
+      "path": "docs/README.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/architecture.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/background-session-transition.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/declarative-config.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/evaluation/background-state-20261026/TRANSITION.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/tag-stewardship.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/validation/background-state-20261026/REPORT.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/validation/background-state-20261026/RESULT.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/validation/background-state-20261026/artifact-qualification.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/validation/background-state-20261026/copied-adoption.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "docs/validation/background-state-20261026/selector.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/README.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/assessment.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/background_adopt.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/background_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/background_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/background_state.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/claude_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/claude_runtime.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixture_recording.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/README.md",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/generate.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/generation.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/manifest.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/probe.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/fixtures/codex-install-inventory-revision44.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/hooks.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/install.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/install_test_support.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/librarian_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/reader_runtime.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/reader_worker.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/recording_jobs.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/registry_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/registry_recording.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/registry_runtime.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/stewardship.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/target_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_assessment.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_adopt.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_effects.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_state.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_background_state_fixtures.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_claude_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_claude_runtime.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_claude_touchstone_handoff.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_discovery_child_replay.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_dynamic_native_tools.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_episode_reader_flow.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_global_preference_reader.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_global_preference_recording.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_hook_trust.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_hook_wakeup.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_hooks.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_install.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_install_native.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_install_registry.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_librarian_policy.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_native_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_packaged_capture.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_packet_accounting.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_project_focus.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_reader_path_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_reader_runtime.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_reader_worker.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_recording_jobs.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_recording_maintenance.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_registry_lifecycle.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_registry_reader.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_registry_recording.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_registry_recording_contract.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_session_activity_workers.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_shared_capture.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_state_host.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_stewardship.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_tag_config.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_touchstone_handoff.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_touchstone_nomination_contract.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_touchstone_nomination_jobs.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/test_workshop_target.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "integrations/codex/touchstone_handoff.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "target/background-state-20261026/PLAN.json",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "tools/async_reader_session_probe.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "tools/declarative_smoke.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "tools/test_async_reader_session_probe.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    },
+    {
+      "path": "tools/test_declarative_smoke.py",
+      "rationale": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change."
+    }
+  ],
+  "path_validation": [
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/README.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/architecture.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/background-session-transition.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/declarative-config.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/evaluation/background-state-20261026/TRANSITION.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/tag-stewardship.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/validation/background-state-20261026/REPORT.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/validation/background-state-20261026/RESULT.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/validation/background-state-20261026/artifact-qualification.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/validation/background-state-20261026/copied-adoption.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "docs/validation/background-state-20261026/selector.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/README.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/assessment.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/background_adopt.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/background_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/background_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/background_state.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/claude_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/claude_runtime.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixture_recording.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/README.md",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/generate.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/generation.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/manifest.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/probe.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/fixtures/codex-install-inventory-revision44.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/hooks.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/install.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/install_test_support.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/librarian_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/reader_runtime.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/reader_worker.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/recording_jobs.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/registry_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/registry_recording.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/registry_runtime.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/stewardship.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/target_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_assessment.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_adopt.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_effects.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_state.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_background_state_fixtures.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_claude_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_claude_runtime.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_claude_touchstone_handoff.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_discovery_child_replay.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_dynamic_native_tools.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_episode_reader_flow.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_global_preference_reader.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_global_preference_recording.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_hook_trust.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_hook_wakeup.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_hooks.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_install.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_install_native.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_install_registry.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_librarian_policy.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_native_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_packaged_capture.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_packet_accounting.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_project_focus.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_reader_path_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_reader_runtime.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_reader_worker.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_recording_jobs.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_recording_maintenance.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_registry_lifecycle.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_registry_reader.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_registry_recording.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_registry_recording_contract.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_session_activity_workers.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_shared_capture.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_state_host.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_stewardship.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_tag_config.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_touchstone_handoff.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_touchstone_nomination_contract.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_touchstone_nomination_jobs.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/test_workshop_target.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "integrations/codex/touchstone_handoff.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "target/background-state-20261026/PLAN.json",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "tools/async_reader_session_probe.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "tools/declarative_smoke.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "tools/test_async_reader_session_probe.py",
+      "requirements": []
+    },
+    {
+      "attestation": "Stable background-session persistence, explicit adoption, current-proof effect fencing, optional telemetry, package compatibility, tests or bounded evidence for those declared operations; no graph-format or live deployment change.",
+      "attestation_required": true,
+      "path": "tools/test_declarative_smoke.py",
+      "requirements": []
+    }
+  ],
+  "pending_attestations": [],
+  "required_evidence_floor": "installed_artifact",
+  "required_gates": [
+    {
+      "id": "API-01",
+      "pack": "public-interface"
+    },
+    {
+      "id": "API-02",
+      "pack": "public-interface"
+    },
+    {
+      "id": "API-03",
+      "pack": "public-interface"
+    },
+    {
+      "id": "API-04",
+      "pack": "public-interface"
+    },
+    {
+      "id": "API-05",
+      "pack": "public-interface"
+    },
+    {
+      "id": "CAP-01",
+      "pack": "capability"
+    },
+    {
+      "id": "CAP-02",
+      "pack": "capability"
+    },
+    {
+      "id": "CAP-03",
+      "pack": "capability"
+    },
+    {
+      "id": "CAP-04",
+      "pack": "capability"
+    },
+    {
+      "id": "CAP-05",
+      "pack": "capability"
+    },
+    {
+      "id": "DIST-01",
+      "pack": "transport-package"
+    },
+    {
+      "id": "DIST-02",
+      "pack": "transport-package"
+    },
+    {
+      "id": "DIST-03",
+      "pack": "transport-package"
+    },
+    {
+      "id": "DIST-04",
+      "pack": "transport-package"
+    },
+    {
+      "id": "DIST-05",
+      "pack": "transport-package"
+    },
+    {
+      "id": "OPEN-01",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "OPEN-02",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "OPEN-03",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "OPEN-04",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "OPEN-05",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "OPEN-06",
+      "pack": "storage-admission"
+    },
+    {
+      "id": "PUBLISH-01",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-02",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-03",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-04",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-05",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-06",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "PUBLISH-07",
+      "pack": "storage-publication"
+    },
+    {
+      "id": "COMPAT-01",
+      "pack": "stale-writer-compatibility"
+    },
+    {
+      "id": "COMPAT-02",
+      "pack": "stale-writer-compatibility"
+    },
+    {
+      "id": "COMPAT-03",
+      "pack": "stale-writer-compatibility"
+    },
+    {
+      "id": "COMPAT-04",
+      "pack": "stale-writer-compatibility"
+    },
+    {
+      "id": "COMPAT-05",
+      "pack": "stale-writer-compatibility"
+    },
+    {
+      "id": "COMPAT-06",
+      "pack": "stale-writer-compatibility"
+    }
+  ],
+  "schema": "mneme.change-gates.v1",
+  "selected_packs": [
+    {
+      "downstream_routing": [],
+      "operation_class": "public-interface",
+      "reference": ".agents/skills/mneme-change-gates/references/public-interface.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "API-01",
+        "API-02",
+        "API-03",
+        "API-04",
+        "API-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "capability",
+      "reference": ".agents/skills/mneme-change-gates/references/capability.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "CAP-01",
+        "CAP-02",
+        "CAP-03",
+        "CAP-04",
+        "CAP-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "transport-package",
+      "reference": ".agents/skills/mneme-change-gates/references/transport-package.md",
+      "required_evidence_floor": "installed_artifact",
+      "required_gates": [
+        "DIST-01",
+        "DIST-02",
+        "DIST-03",
+        "DIST-04",
+        "DIST-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "storage-admission",
+      "reference": ".agents/skills/mneme-change-gates/references/storage-admission.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "OPEN-01",
+        "OPEN-02",
+        "OPEN-03",
+        "OPEN-04",
+        "OPEN-05",
+        "OPEN-06"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "storage-publication",
+      "reference": ".agents/skills/mneme-change-gates/references/storage-publication.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "PUBLISH-01",
+        "PUBLISH-02",
+        "PUBLISH-03",
+        "PUBLISH-04",
+        "PUBLISH-05",
+        "PUBLISH-06",
+        "PUBLISH-07"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "stale-writer-compatibility",
+      "reference": ".agents/skills/mneme-change-gates/references/stale-writer-compatibility.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "COMPAT-01",
+        "COMPAT-02",
+        "COMPAT-03",
+        "COMPAT-04",
+        "COMPAT-05",
+        "COMPAT-06"
+      ]
+    }
+  ],
+  "status": "selected",
+  "touched_paths": [
+    "docs/README.md",
+    "docs/architecture.md",
+    "docs/background-session-transition.md",
+    "docs/declarative-config.md",
+    "docs/evaluation/background-state-20261026/TRANSITION.md",
+    "docs/tag-stewardship.md",
+    "docs/validation/background-state-20261026/REPORT.md",
+    "docs/validation/background-state-20261026/RESULT.json",
+    "docs/validation/background-state-20261026/artifact-qualification.json",
+    "docs/validation/background-state-20261026/copied-adoption.json",
+    "docs/validation/background-state-20261026/selector.json",
+    "integrations/codex/README.md",
+    "integrations/codex/assessment.py",
+    "integrations/codex/background_adopt.py",
+    "integrations/codex/background_config.py",
+    "integrations/codex/background_policy.py",
+    "integrations/codex/background_state.py",
+    "integrations/codex/claude_config.py",
+    "integrations/codex/claude_runtime.py",
+    "integrations/codex/fixture_recording.py",
+    "integrations/codex/fixtures/background-state-be3fd124/README.md",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/generation.json",
+    "integrations/codex/fixtures/background-state-be3fd124/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py",
+    "integrations/codex/fixtures/background-state-be3fd124/probe.py",
+    "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json",
+    "integrations/codex/fixtures/codex-install-inventory-revision44.json",
+    "integrations/codex/hooks.py",
+    "integrations/codex/install.py",
+    "integrations/codex/install_test_support.py",
+    "integrations/codex/librarian_policy.py",
+    "integrations/codex/reader_runtime.py",
+    "integrations/codex/reader_worker.py",
+    "integrations/codex/recording_jobs.py",
+    "integrations/codex/registry_config.py",
+    "integrations/codex/registry_recording.py",
+    "integrations/codex/registry_runtime.py",
+    "integrations/codex/stewardship.py",
+    "integrations/codex/target_policy.py",
+    "integrations/codex/test_assessment.py",
+    "integrations/codex/test_background_adopt.py",
+    "integrations/codex/test_background_config.py",
+    "integrations/codex/test_background_effects.py",
+    "integrations/codex/test_background_policy.py",
+    "integrations/codex/test_background_state.py",
+    "integrations/codex/test_background_state_fixtures.py",
+    "integrations/codex/test_claude_config.py",
+    "integrations/codex/test_claude_runtime.py",
+    "integrations/codex/test_claude_touchstone_handoff.py",
+    "integrations/codex/test_discovery_child_replay.py",
+    "integrations/codex/test_dynamic_native_tools.py",
+    "integrations/codex/test_episode_reader_flow.py",
+    "integrations/codex/test_global_preference_reader.py",
+    "integrations/codex/test_global_preference_recording.py",
+    "integrations/codex/test_hook_trust.py",
+    "integrations/codex/test_hook_wakeup.py",
+    "integrations/codex/test_hooks.py",
+    "integrations/codex/test_install.py",
+    "integrations/codex/test_install_native.py",
+    "integrations/codex/test_install_registry.py",
+    "integrations/codex/test_librarian_policy.py",
+    "integrations/codex/test_native_config.py",
+    "integrations/codex/test_packaged_capture.py",
+    "integrations/codex/test_packet_accounting.py",
+    "integrations/codex/test_project_focus.py",
+    "integrations/codex/test_reader_path_config.py",
+    "integrations/codex/test_reader_runtime.py",
+    "integrations/codex/test_reader_worker.py",
+    "integrations/codex/test_recording_jobs.py",
+    "integrations/codex/test_recording_maintenance.py",
+    "integrations/codex/test_registry_lifecycle.py",
+    "integrations/codex/test_registry_reader.py",
+    "integrations/codex/test_registry_recording.py",
+    "integrations/codex/test_registry_recording_contract.py",
+    "integrations/codex/test_session_activity_workers.py",
+    "integrations/codex/test_shared_capture.py",
+    "integrations/codex/test_state_host.py",
+    "integrations/codex/test_stewardship.py",
+    "integrations/codex/test_tag_config.py",
+    "integrations/codex/test_touchstone_handoff.py",
+    "integrations/codex/test_touchstone_nomination_contract.py",
+    "integrations/codex/test_touchstone_nomination_jobs.py",
+    "integrations/codex/test_workshop_target.py",
+    "integrations/codex/touchstone_handoff.py",
+    "target/background-state-20261026/PLAN.json",
+    "tools/async_reader_session_probe.py",
+    "tools/declarative_smoke.py",
+    "tools/test_async_reader_session_probe.py",
+    "tools/test_declarative_smoke.py"
+  ],
+  "unclassified_paths": [
+    "docs/README.md",
+    "docs/architecture.md",
+    "docs/background-session-transition.md",
+    "docs/declarative-config.md",
+    "docs/evaluation/background-state-20261026/TRANSITION.md",
+    "docs/tag-stewardship.md",
+    "docs/validation/background-state-20261026/REPORT.md",
+    "docs/validation/background-state-20261026/RESULT.json",
+    "docs/validation/background-state-20261026/artifact-qualification.json",
+    "docs/validation/background-state-20261026/copied-adoption.json",
+    "docs/validation/background-state-20261026/selector.json",
+    "integrations/codex/README.md",
+    "integrations/codex/assessment.py",
+    "integrations/codex/background_adopt.py",
+    "integrations/codex/background_config.py",
+    "integrations/codex/background_policy.py",
+    "integrations/codex/background_state.py",
+    "integrations/codex/claude_config.py",
+    "integrations/codex/claude_runtime.py",
+    "integrations/codex/fixture_recording.py",
+    "integrations/codex/fixtures/background-state-be3fd124/README.md",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/generation.json",
+    "integrations/codex/fixtures/background-state-be3fd124/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py",
+    "integrations/codex/fixtures/background-state-be3fd124/probe.py",
+    "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json",
+    "integrations/codex/fixtures/codex-install-inventory-revision44.json",
+    "integrations/codex/hooks.py",
+    "integrations/codex/install.py",
+    "integrations/codex/install_test_support.py",
+    "integrations/codex/librarian_policy.py",
+    "integrations/codex/reader_runtime.py",
+    "integrations/codex/reader_worker.py",
+    "integrations/codex/recording_jobs.py",
+    "integrations/codex/registry_config.py",
+    "integrations/codex/registry_recording.py",
+    "integrations/codex/registry_runtime.py",
+    "integrations/codex/stewardship.py",
+    "integrations/codex/target_policy.py",
+    "integrations/codex/test_assessment.py",
+    "integrations/codex/test_background_adopt.py",
+    "integrations/codex/test_background_config.py",
+    "integrations/codex/test_background_effects.py",
+    "integrations/codex/test_background_policy.py",
+    "integrations/codex/test_background_state.py",
+    "integrations/codex/test_background_state_fixtures.py",
+    "integrations/codex/test_claude_config.py",
+    "integrations/codex/test_claude_runtime.py",
+    "integrations/codex/test_claude_touchstone_handoff.py",
+    "integrations/codex/test_discovery_child_replay.py",
+    "integrations/codex/test_dynamic_native_tools.py",
+    "integrations/codex/test_episode_reader_flow.py",
+    "integrations/codex/test_global_preference_reader.py",
+    "integrations/codex/test_global_preference_recording.py",
+    "integrations/codex/test_hook_trust.py",
+    "integrations/codex/test_hook_wakeup.py",
+    "integrations/codex/test_hooks.py",
+    "integrations/codex/test_install.py",
+    "integrations/codex/test_install_native.py",
+    "integrations/codex/test_install_registry.py",
+    "integrations/codex/test_librarian_policy.py",
+    "integrations/codex/test_native_config.py",
+    "integrations/codex/test_packaged_capture.py",
+    "integrations/codex/test_packet_accounting.py",
+    "integrations/codex/test_project_focus.py",
+    "integrations/codex/test_reader_path_config.py",
+    "integrations/codex/test_reader_runtime.py",
+    "integrations/codex/test_reader_worker.py",
+    "integrations/codex/test_recording_jobs.py",
+    "integrations/codex/test_recording_maintenance.py",
+    "integrations/codex/test_registry_lifecycle.py",
+    "integrations/codex/test_registry_reader.py",
+    "integrations/codex/test_registry_recording.py",
+    "integrations/codex/test_registry_recording_contract.py",
+    "integrations/codex/test_session_activity_workers.py",
+    "integrations/codex/test_shared_capture.py",
+    "integrations/codex/test_state_host.py",
+    "integrations/codex/test_stewardship.py",
+    "integrations/codex/test_tag_config.py",
+    "integrations/codex/test_touchstone_handoff.py",
+    "integrations/codex/test_touchstone_nomination_contract.py",
+    "integrations/codex/test_touchstone_nomination_jobs.py",
+    "integrations/codex/test_workshop_target.py",
+    "integrations/codex/touchstone_handoff.py",
+    "target/background-state-20261026/PLAN.json",
+    "tools/async_reader_session_probe.py",
+    "tools/declarative_smoke.py",
+    "tools/test_async_reader_session_probe.py",
+    "tools/test_declarative_smoke.py"
+  ]
+}

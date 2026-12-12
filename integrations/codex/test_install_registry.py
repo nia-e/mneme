@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import install
-from install_test_support import InstallFixture
+from install_test_support import InstallFixture, retained_v38_plan
 
 
 class RegistryInstallTests(unittest.TestCase):
@@ -202,6 +202,7 @@ class RegistryMigrationCliTests(unittest.TestCase):
         old_plan = fixture.async_plan(program_root=Path(install.__file__).parent,
                                      recording_mode="automatic", tag_stewardship=False)
         old_plan.update(config_revision=38, python=sys.executable)
+        old_plan = retained_v38_plan(old_plan)
         old_plan["plan_sha256"] = install.plan_hash(old_plan)
         old = install.apply(old_plan)
         dot_codex = fixture.project / ".codex"
@@ -210,10 +211,12 @@ class RegistryMigrationCliTests(unittest.TestCase):
         owner = json.loads((old_prefix / "config/service.json").read_bytes())
         state = Path(old_hook["state_dir"])
         (state / "reader").mkdir(parents=True)
-        from reader_worker import _new
-        ledger = state / "reader/retained.json"
-        ledger.write_bytes(install.json_bytes({**_new(), "worker_pid": None, "attempts": 29,
+        historical = json.loads(Path(__file__).with_name("fixtures").joinpath(
+            "codex-reader-state-revision36.json").read_text())["state"]
+        ledger = state / ("reader/" + install.digest(b"retained") + ".json")
+        ledger.write_bytes(install.json_bytes({**historical, "worker_pid": None, "attempts": 29,
             "unknown_usage": True, "inflight": {"retained": "unknown outcome"}}))
+        ledger.chmod(0o600)  # Match the private file mode of the actual writer.
         # Opaque existing database/body and owner-state fixtures must never be
         # opened, rewritten or deleted during a config-only migration.
         database = Path(owner["project_db"])

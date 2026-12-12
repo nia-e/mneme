@@ -1,0 +1,15 @@
+{
+  "cases": [
+    "cases/codex/idle",
+    "cases/codex/reserved",
+    "cases/codex/uncertain_write",
+    "cases/codex/legacy_consumed",
+    "cases/claude_code/idle",
+    "cases/claude_code/reserved",
+    "cases/claude_code/uncertain_write",
+    "cases/claude_code/legacy_consumed"
+  ],
+  "method": "Unmodified prior reader and recording lifecycle, contracts and persistence; synthetic external boundaries.",
+  "regeneration_identity": "JSON and logical SQLite rows are deterministic; SQLite physical bytes may vary by library version.",
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78"
+}

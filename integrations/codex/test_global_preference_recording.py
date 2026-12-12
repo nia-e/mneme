@@ -222,13 +222,19 @@ class GlobalPreferenceRecordingTests(unittest.TestCase, RecordingFixture):
         with self.assertRaisesRegex(ValueError, "global_preference_operation"):
             contract.validate_answer(answer, context)
 
-    def test_config_digest_fences_global_target_and_service_bytes(self):
+    def test_config_digest_binds_global_owner_and_permission_not_service_formatting(self):
         original = jobs._config_digest(self.config)
+        legacy = jobs._legacy_config_digest(self.config)
         self.preference_service.write_text(self.preference_service.read_text() + "\n")
-        self.assertNotEqual(original, jobs._config_digest(self.config))
+        self.assertEqual(original, jobs._config_digest(self.config))
+        self.assertNotEqual(legacy, jobs._legacy_config_digest(self.config))
         config = copy.deepcopy(self.config)
         config["global_preferences"]["db_id"] = DB_ID
         self.assertNotEqual(jobs._config_digest(config), jobs._config_digest(self.config))
+        self.assertNotEqual(original, jobs._config_digest({**self.config, "recording_mode": "off"}))
+        without_preferences = dict(self.config)
+        without_preferences.pop("global_preferences")
+        self.assertNotEqual(original, jobs._config_digest(without_preferences))
 
     def test_ambiguous_global_write_is_not_replayed(self):
         def fail(*args):
@@ -242,7 +248,10 @@ class GlobalPreferenceRecordingTests(unittest.TestCase, RecordingFixture):
     def test_native_save_uses_global_owner_and_verified_expected_identity(self):
         from target_policy import global_preferences_policy
         policy = global_preferences_policy(self.config)
-        job = {"destination": "global_preference", "store_target": policy.canonical(), "db_alias": "user",
+        job = {"phase": "frozen", "destination": "global_preference",
+               "job_contract": jobs._legacy_frozen_contract(self.config, destination="global_preference",
+                    db_id=OTHER_DB, input_db_id=DB_ID, has_inputs=False),
+               "store_target": policy.canonical(), "db_alias": "user",
                "db_id": OTHER_DB, "config_sha256": jobs._config_digest(self.config),
                "proposal_kind": "lesson", "payload": {"source": {"namespace": GLOBAL_PREFERENCE_NAMESPACE,
                "key": "a" * 64, "reference": "codex-global-preference://sha256/" + "a" * 64},

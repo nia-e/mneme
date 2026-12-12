@@ -139,12 +139,14 @@ class ClaudeConfigTests(unittest.TestCase):
         value['native_cli_sha256']=value['reader_claude_sha256']=hashlib.sha256(self.exe.read_bytes()).hexdigest()
         self.config_path.write_text(json.dumps(value))
         def selected(c,path,raw,**kw):
-            self.assertEqual(kw,{'cwd':str(self.root),'capture_only':True})
+            self.assertEqual(kw,{'cwd':str(self.root),'capture_only':True,'seed_background':False})
             self.assertEqual(c['source_host'],'claude_code')
             self.assertNotIn('reader_codex',c)
-            return {**c,'_config_path':path,'frozen_selection':{'binary_pin':None}}
+            return {**c,'_config_path':path,'project_root':self.root,'frozen_selection':{'binary_pin':None}}
         with patch('registry_runtime.native_capture_selection',side_effect=selected) as select, \
-             patch('recording_jobs._config_digest',return_value='pin'):
+             patch('background_config.checked_targets',return_value=()), \
+             patch('background_config.current_config',side_effect=AssertionError('recursive reload')), \
+             patch('background_policy.fingerprint',return_value='pin'):
             loaded=config.load_config(self.config_path,cwd=str(self.root))
         self.assertEqual(loaded['recall_mode'],'off');self.assertFalse(loaded['_background_maintenance'])
         self.assertEqual(loaded['_reader_config_pin'],'pin');select.assert_called_once()

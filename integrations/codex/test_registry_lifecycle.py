@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import background_state
 import hook_launcher
 import hooks
 import registry_config
@@ -192,6 +193,19 @@ class RegistryLifecycleTests(unittest.TestCase):
             lifecycle.assert_not_called()
         self.assertEqual(path.read_text(), raw)
 
+    def test_legacy_adapter_relocation_and_effort_change_preserve_session_binding(self):
+        config = self.config()
+        event = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "session",
+                 "cwd": str(self.project)}
+        registry_runtime.admit_session(config, event)
+        state = hooks._state_path(self.base / "state", "session")
+        before = state.read_bytes()
+        moved = self.base / "new-runtime-hooks.json"
+        moved.write_text(json.dumps({**self.value, "librarian_effort": "high"}, indent=4))
+        current = hooks._config(moved)
+        self.assertEqual(registry_runtime.admit_session(current, event), {"outcome": "unchanged"})
+        self.assertEqual(state.read_bytes(), before)
+
     def test_session_selection_change_refuses_and_keeps_previous_binding(self):
         config = self.config()
         event = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "session", "cwd": str(self.project)}
@@ -253,6 +267,10 @@ class RegistryLifecycleTests(unittest.TestCase):
         self.assertEqual(entry["record"]["evidence_kinds"], ["user_statement"])
         self.assertFalse(entry["record"]["allow_associations"])
 
+    def legacy_reader(self):
+        return json.loads(Path(__file__).with_name("fixtures").joinpath(
+            "codex-reader-state-revision36.json").read_text())["state"]
+
     def test_quiescence_never_creates_state_and_refuses_active_worker(self):
         import os
         import host_files
@@ -263,11 +281,11 @@ class RegistryLifecycleTests(unittest.TestCase):
         directory.mkdir(parents=True)
         lease = directory / "fixture.worker.lock"
         lease.write_bytes(b"immutable lock contents")
-        ledger = directory / "fixture.json"
-        from reader_worker import _new
-        value = {**_new(), "worker_pid": None, "attempts": 17, "unknown_usage": True}
+        ledger = directory / (hashlib.sha256(b"fixture").hexdigest() + ".json")
+        value = {**self.legacy_reader(), "worker_pid": None, "attempts": 17, "unknown_usage": True}
         raw = json.dumps(value).encode()
         ledger.write_bytes(raw)
+        ledger.chmod(0o600)
         fd = host_files.open_regular(lease, os.O_RDWR)
         try:
             host_files.lock_file(fd, blocking=False)
@@ -297,13 +315,13 @@ class RegistryLifecycleTests(unittest.TestCase):
         self.assertTrue(fixture["source_commit"].startswith("6983606a8944"))
         value = fixture["state"]
         self.assertEqual(value["schema"], "mneme.codex-reader.state.v2")
-        self.assertFalse(reader_worker._valid(value))
         self.assertTrue(reader_worker.valid_legacy_state(value))
         directory = self.base / "state/reader"
         directory.mkdir(parents=True)
-        ledger = directory / "retained.json"
+        ledger = directory / (hashlib.sha256(b"retained").hexdigest() + ".json")
         raw = json.dumps(value, indent=2).encode()
         ledger.write_bytes(raw)
+        ledger.chmod(0o600)
         inventory = sorted(path.name for path in directory.iterdir())
         with patch("reader_worker._state", side_effect=AssertionError("inspection must not migrate")):
             report = registry_config.quiescence(directory.parent)
@@ -321,12 +339,155 @@ class RegistryLifecycleTests(unittest.TestCase):
 
     def test_quiescence_malformed_identity_is_not_proof_of_pid_reuse(self):
         import os
-        from reader_worker import _new
         directory = self.base / "state/reader"
         directory.mkdir(parents=True)
-        value = {**_new(), "worker_pid": os.getpid(), "worker_identity": {}}
-        (directory / "fixture.json").write_text(json.dumps(value))
+        value = {**self.legacy_reader(), "worker_pid": os.getpid(), "worker_identity": {}}
+        (directory / (hashlib.sha256(b"fixture").hexdigest() + ".json")).write_text(json.dumps(value))
         self.assertFalse(registry_config.quiescence(directory.parent)["quiescent_snapshot"])
+
+    def background_snapshot(self):
+        root = self.base / "state"
+        return {str(path.relative_to(root)): (path.read_bytes(), path.stat().st_mtime_ns,
+                path.stat().st_mode & 0o777) for path in root.rglob("*") if path.is_file()}
+
+    def current_background(self, *, host="codex", reader=True):
+        import reader_worker
+        config = {"state_dir": self.base / "state", "source_host": host}
+        if host == "claude_code":
+            config["schema"] = "mneme.claude-hooks.config.v1"
+        with background_state.transaction(config, "current", create=True) as store:
+            if reader:
+                store.save_reader(reader_worker._new())
+        return config, background_state.paths(config, "current")
+
+    def test_background_state_diagnostic_does_not_create_or_repair(self):
+        config = {"state_dir": self.base / "state"}
+        self.assertIsNone(registry_runtime.background_state_diagnostic(config, "current"))
+        self.assertFalse(config["state_dir"].exists())
+        config, paths = self.current_background()
+        before = self.background_snapshot()
+        self.assertIsNone(registry_runtime.background_state_diagnostic(config, "current"))
+        self.assertEqual(self.background_snapshot(), before)
+        paths.database.write_bytes(b"retained unsupported bytes")
+        before = self.background_snapshot()
+        message = registry_runtime.background_state_diagnostic(config, "current")
+        self.assertIn("Cannot validate retained background memory state", message)
+        self.assertIn("background_adopt.py inspect", message)
+        self.assertEqual(self.background_snapshot(), before)
+
+    def test_background_state_diagnostic_explains_legacy_without_adopting(self):
+        config = {"state_dir": self.base / "state"}
+        paths = background_state.paths(config, "legacy")
+        paths.reader.parent.mkdir(parents=True)
+        paths.reader.write_text(json.dumps(self.legacy_reader()))
+        paths.reader.chmod(0o600)
+        before = self.background_snapshot()
+        message = registry_runtime.background_state_diagnostic(config, "legacy")
+        self.assertIn("cannot be reused automatically", message)
+        self.assertIn("background_adopt.py inspect", message)
+        self.assertEqual(self.background_snapshot(), before)
+
+    def test_quiescence_current_sqlite_is_readonly_and_observes_worker_liveness(self):
+        for host in ("codex", "claude_code"):
+            with self.subTest(host=host):
+                config, paths = self.current_background(host=host)
+                before = self.background_snapshot()
+                self.assertTrue(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+                with background_state.transaction(config, "current") as store:
+                    data = store.load_reader()
+                    data["worker_pid"] = os.getpid()
+                    store.save_reader(data)
+                before = self.background_snapshot()
+                self.assertFalse(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+                with background_state.transaction(config, "current") as store:
+                    data = store.load_reader()
+                    data["worker_pid"] = None
+                    store.save_reader(data)
+
+    def test_quiescence_current_recording_first_has_no_reader_control(self):
+        config, paths = self.current_background(reader=False)
+        before = self.background_snapshot()
+        report = registry_config.quiescence(config["state_dir"])
+        self.assertTrue(report["quiescent_snapshot"])
+        self.assertEqual(report["ledgers_checked"], 0)
+        self.assertEqual(self.background_snapshot(), before)
+
+    def test_quiescence_corrupt_current_state_or_missing_database_is_not_empty(self):
+        config, paths = self.current_background()
+        for damage in (lambda: paths.database.write_bytes(b"not SQLite"), paths.database.unlink):
+            with self.subTest(damage=damage):
+                damage()
+                before = self.background_snapshot()
+                self.assertFalse(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+
+    def test_quiescence_missing_worker_fields_is_not_quiescent(self):
+        config, paths = self.current_background()
+        import reader_worker
+        for changes in ({"remove": "worker_pid"}, {"remove": "worker_identity"}, {"worker_pid": 2 ** 32}):
+            with self.subTest(changes=changes):
+                with background_state.transaction(config, "current") as store:
+                    data = store.load_reader()
+                    data.update(reader_worker._new())
+                    if "remove" in changes:
+                        data.pop(changes["remove"])
+                    else:
+                        data.update(changes)
+                    store.save_reader(data)
+                before = self.background_snapshot()
+                self.assertFalse(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+
+    def paired_legacy_background(self, host):
+        fixture = Path(__file__).with_name("fixtures") / "background-state-be3fd124" / "cases" / host / "idle"
+        metadata = json.loads((fixture / "case.json").read_bytes())
+        config = {"state_dir": self.base / "state", "source_host": host}
+        if host == "claude_code":
+            config["schema"] = "mneme.claude-hooks.config.v1"
+        paths = background_state.paths(config, metadata["session"])
+        for name, destination in (("reader.json", paths.reader), ("recording.json", paths.recording),
+                                  ("reader.accounting.sqlite3", paths.database)):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes((fixture / name).read_bytes())
+            destination.chmod(0o600)
+        return config, paths
+
+    def test_quiescence_real_legacy_pair_requires_database_and_preserves_bytes(self):
+        for host in ("codex", "claude_code"):
+            with self.subTest(host=host):
+                config, paths = self.paired_legacy_background(host)
+                before = self.background_snapshot()
+                self.assertTrue(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+                database = paths.database.read_bytes()
+                paths.database.unlink()
+                before = self.background_snapshot()
+                self.assertFalse(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+                self.assertEqual(self.background_snapshot(), before)
+                paths.database.write_bytes(database)
+                paths.database.chmod(0o600)
+
+    def test_quiescence_recording_only_legacy_is_visible_and_shape_checked(self):
+        config, paths = self.paired_legacy_background("codex")
+        paths.reader.unlink()
+        paths.database.unlink()
+        before = self.background_snapshot()
+        report = registry_config.quiescence(config["state_dir"])
+        self.assertTrue(report["quiescent_snapshot"])
+        self.assertEqual(report["ledgers_checked"], 0)
+        self.assertEqual(self.background_snapshot(), before)
+        paths.recording.write_text('{"schema":"mneme.codex-recording.state.v1"}')
+        before = self.background_snapshot()
+        self.assertFalse(registry_config.quiescence(config["state_dir"])["quiescent_snapshot"])
+        self.assertEqual(self.background_snapshot(), before)
+
+    def test_quiescence_incomplete_inventory_cannot_be_quiescent(self):
+        with patch("background_state.inventory", return_value={"sessions": [], "complete": False}):
+            report = registry_config.quiescence(self.base / "state")
+        self.assertFalse(report["quiescent_snapshot"])
+        self.assertEqual(report["coverage"], "background inventory limit")
 
     def test_core_dispatch_declines_project_and_never_starts_actor(self):
         event = self.device()
@@ -357,11 +518,13 @@ class RegistryMigrationTests(unittest.TestCase):
                          for name in install.CONFIG_NAMES}
         state = fixture.project / ".mneme/codex-hook-state"
         (state / "reader").mkdir(parents=True)
-        ledger = state / "reader/fixture.json"
-        from reader_worker import _new
-        raw = json.dumps({**_new(), "worker_pid": None,
+        ledger = state / "reader" / (hashlib.sha256(b"fixture").hexdigest() + ".json")
+        legacy = json.loads(Path(__file__).with_name("fixtures").joinpath(
+            "codex-reader-state-revision36.json").read_text())["state"]
+        raw = json.dumps({**legacy, "worker_pid": None,
                           "attempts": 29, "unknown_usage": True, "inflight": {"retained": "unknown outcome"}}).encode()
         ledger.write_bytes(raw)
+        ledger.chmod(0o600)
         self.assertTrue(registry_config.quiescence(state)["quiescent_snapshot"])
         registry = fixture.base / "stores.json"
         registry.write_text('{"schema":"mneme.stores.v1","stores":[]}')

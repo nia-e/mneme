@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import hook_launcher
 import install
-from install_test_support import InstallFixture, PYTHON_PATH_ARGV_V40
+from install_test_support import InstallFixture, PYTHON_PATH_ARGV_V40, retained_v38_plan
 import registry_config
 
 
@@ -318,6 +318,7 @@ class NativeInstallTests(unittest.TestCase):
         self.assertNotIn("existing_owner_binary", plan)
         legacy = {**plan, "config_revision": 39, "python": sys.executable,
                   "existing_owner_binary": {"source": str(owner), "sha256": install.digest(owner.read_bytes())}}
+        legacy = retained_v38_plan(legacy)
         legacy["plan_sha256"] = install.plan_hash(legacy)
         install.validate_plan(legacy)
         owner.write_text("drifted owner")

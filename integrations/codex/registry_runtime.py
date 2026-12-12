@@ -12,6 +12,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import sqlite3
+import sys
 
 from librarian_policy import resolve as resolve_budget
 from host_platform import validate_reader_codex, validate_command
@@ -73,7 +76,8 @@ def _project(config, cwd):
                      "tag_guide_id": config.get("tag_guide_id")})
 
 
-def load(value, path, raw, *, workspace_binding=None, cwd=None, expected_selection_digest=None):
+def load(value, path, raw, *, workspace_binding=None, cwd=None, expected_selection_digest=None,
+         seed_background=True):
     """Freeze one config/selection witness for the existing single worker."""
     if expected_selection_digest is not None:
         raise ValueError("frozen selection replay requires native hook configuration")
@@ -109,9 +113,10 @@ def load(value, path, raw, *, workspace_binding=None, cwd=None, expected_selecti
     config["frozen_selection"] = selected.to_dict()
     if _bounded_json(Path(path), MAX_CONFIG, with_raw=True)[1] != raw:
         raise ValueError("hook config changed while selecting stores; reload")
-    from recording_jobs import _config_digest
-    config["_reader_config_pin"] = _config_digest(config)
-    selection(config)
+    current_selection = selection(config)
+    if seed_background:
+        from background_policy import recall_contract, fingerprint
+        config["_reader_config_pin"] = fingerprint(recall_contract(config, current_selection))
     return config
 
 
@@ -162,13 +167,26 @@ class SessionAdmissionError(ValueError):
         "legacy_workspace": "This older session needs a verified workspace binding. Start a new session or use same-session recovery; keep its ledgers.",
         "changed": "Memory configuration changed again during recovery. Retrying on the next memory event.",
         "state": "Cannot validate retained session state. Inspect it before retrying; do not delete ledgers or reset accounting.",
-        "adapter": "The memory hook configuration moved. Restore its path or start a new session; history is retained.",
         "legacy": "The legacy memory selection changed. Stop its worker, then start a new session; history is retained.",
     }
 
     def __init__(self, reason):
         self.reason = reason
         super().__init__(self.MESSAGES[reason])
+
+
+def _binding_selection(value):
+    """Current execution proof; old adapter paths are retained metadata only.
+
+    The exact native selection already binds every authority-bearing input.
+    Additional binding metadata cannot grant authority; a future proof contract
+    must change the native selection contract, not silently reinterpret a path.
+    """
+    if (not isinstance(value, dict) or not isinstance(value.get("selection"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", value["selection"]) is None
+            or "hook_config" in value and not isinstance(value["hook_config"], str)):
+        raise ValueError("invalid retained execution binding")
+    return value["selection"]
 
 
 @contextmanager
@@ -181,7 +199,7 @@ def _quiescent_reader(config, session_id):
     """
     import host_files
     import reader_worker
-    from rollout_primitives import read_regular
+    import background_state
     path, lock = reader_worker._paths(config, session_id)
     host_files.ensure_state_directory(path.parent)
     try:
@@ -190,15 +208,23 @@ def _quiescent_reader(config, session_id):
             with os.fdopen(host_files.open_regular(path.with_suffix(".worker.lock"),
                                                    os.O_CREAT | os.O_RDWR), "rb+") as lease:
                 host_files.lock_file(lease, blocking=False)
-                if os.path.lexists(path):
-                    raw = read_regular(path, reader_worker.MAX_STATE)
-                    if len(raw) > reader_worker.MAX_STATE:
+                try:
+                    data = background_state.read_reader(config, session_id, locked=True)
+                except FileNotFoundError:
+                    selected = background_state.paths(config, session_id)
+                    if (any(os.path.lexists(item) for item in (selected.reader, selected.recording,
+                            selected.database, selected.initializing))
+                            or any(os.path.lexists(str(base) + suffix)
+                                   for base in (selected.database, selected.initializing)
+                                   for suffix in ("-journal", "-wal", "-shm"))):
                         raise SessionAdmissionError("state")
-                    data = json.loads(raw)
-                    if not (reader_worker._valid(data, config) or reader_worker.valid_legacy_state(data, config)):
+                    data = None
+                if data is not None:
+                    if not reader_worker._valid(data, config):
                         raise SessionAdmissionError("state")
                     pid, identity = data.get("worker_pid"), data.get("worker_identity")
-                    if ("worker_pid" not in data or pid is not None and (type(pid) is not int or pid <= 0)
+                    if ("worker_pid" not in data or "worker_identity" not in data
+                            or pid is not None and (type(pid) is not int or not 0 < pid <= 0xffffffff)
                             or identity is not None and not isinstance(identity, dict)
                             or pid is None and identity is not None):
                         raise SessionAdmissionError("state")
@@ -217,7 +243,7 @@ def _quiescent_reader(config, session_id):
                 yield
     except BlockingIOError as error:
         raise SessionAdmissionError("busy") from error
-    except (OSError, ValueError, TypeError) as error:
+    except (OSError, ValueError, TypeError, sqlite3.Error) as error:
         if isinstance(error, SessionAdmissionError):
             raise
         raise SessionAdmissionError("state") from error
@@ -241,6 +267,46 @@ def recover_session(config, event, *, expected_state_sha256):
     return _admit_session(config, event, recovery_state_sha256=expected_state_sha256)
 
 
+def background_state_diagnostic(config, session_id):
+    """Session-entry-only hint; inspect retained execution state without repair.
+
+    This reports storage availability, not memory-owner health or future model
+    delivery. Callers decide whether to display it; it never admits work.
+    """
+    import background_state
+    import capture_source
+    try:
+        selected = background_state.paths(config, session_id)
+        retained = any(os.path.lexists(path) for path in
+                       (selected.reader, selected.recording, selected.database, selected.initializing))
+        retained = retained or any(os.path.lexists(str(base) + suffix)
+                                   for base in (selected.database, selected.initializing)
+                                   for suffix in ("-journal", "-wal", "-shm"))
+        if not retained:
+            return None
+        with background_state.inspect_session(config, session_id) as store:
+            store.load_reader()
+            store.load_recording()
+        return None
+    except background_state.StoreError as error:
+        if str(error) == "background_adoption_required":
+            problem = ("Background memory state cannot be reused automatically; inspect it before any format adoption. "
+                       "History is retained.")
+        elif str(error) in {"background_recovery_required", "background_redirect_missing_or_changed"}:
+            problem = "A background memory state transition needs inspection before recovery; history is retained."
+        else:
+            problem = "Cannot validate retained background memory state; do not delete or reset it."
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        problem = "Cannot read retained background memory state; do not delete or reset it."
+    try:
+        command = shlex.join([sys.executable, str(Path(__file__).with_name("background_adopt.py")),
+                              "inspect", "--state-dir", str(config["state_dir"]),
+                              "--source-host", capture_source.source_host(config), "--session", session_id])
+    except (ValueError, TypeError, KeyError):
+        return problem
+    return problem + " Inspect with: " + command
+
+
 def reader_session_current(config, session_id):
     """Cheap native foreground fence; call while holding the reader state lock.
 
@@ -258,10 +324,10 @@ def reader_session_current(config, session_id):
         return True
     try:
         data = _bounded_json(path, MAX_STATE)
+        expected_workspace = str(config.get("selection_cwd", config["frozen_selection"].get("cwd")))
         return (isinstance(data, dict) and data.get("schema") == STATE_SCHEMA
-                and data.get("registry_binding") == {
-                    "selection": config["frozen_selection"]["digest"],
-                    "hook_config": str(config["_config_path"])})
+                and _binding_selection(data.get("registry_binding")) == config["frozen_selection"]["digest"]
+                and data.get("registry_workspace") in (None, expected_workspace))
     except (OSError, ValueError, TypeError, KeyError, HookError):
         return False
 
@@ -277,8 +343,10 @@ def _admit_session(config, event, *, background=False, recovery_state_sha256=Non
     current = Path(event["cwd"])
     if current != Path(selected.cwd):
         raise SessionAdmissionError("workspace")
-    witness = {"selection": selected.digest, "hook_config": str(config["_config_path"])}
     native = config.get("schema") == NATIVE_SCHEMA
+    witness = {"selection": selected.digest}
+    if not native:
+        witness["hook_config"] = str(config["_config_path"])
     def bind(data, _now):
         if recovery_state_sha256 is not None:
             _, raw = _bounded_json(_state_path(config["state_dir"], event["session_id"]), MAX_STATE, with_raw=True)
@@ -290,7 +358,7 @@ def _admit_session(config, event, *, background=False, recovery_state_sha256=Non
             raise SessionAdmissionError("workspace")
         if previous is None:
             if data.get("turns") or data.get("context_epoch", 0):
-                raise HookError("registry upgrade requires quiesced workers and a fresh session; retain old ledgers")
+                raise HookError("retained session has no verified memory binding; inspect its workspace and retained state before admitting memory work")
             # Only first admission mints a binding. Existing matching bindings
             # require no native revalidation inside this shared critical section.
             if selection(config).digest != selected.digest:
@@ -299,15 +367,14 @@ def _admit_session(config, event, *, background=False, recovery_state_sha256=Non
             if native:
                 data["registry_workspace"] = str(current)
             return None, True
-        if previous != witness:
+        try:
+            previous_selection = _binding_selection(previous)
+        except ValueError as error:
+            raise SessionAdmissionError("state") from error
+        changed = previous_selection != selected.digest
+        if changed:
             if not native:
                 raise SessionAdmissionError("legacy")
-            if (not isinstance(previous, dict) or set(previous) != {"selection", "hook_config"}
-                    or not isinstance(previous["selection"], str)
-                    or re.fullmatch(r"[0-9a-f]{64}", previous["selection"]) is None):
-                raise SessionAdmissionError("state")
-            if previous["hook_config"] != witness["hook_config"]:
-                raise SessionAdmissionError("adapter")
             if background:
                 raise SessionAdmissionError("changed")
             if workspace is None and recovery_state_sha256 is None:
@@ -321,7 +388,7 @@ def _admit_session(config, event, *, background=False, recovery_state_sha256=Non
                         raise ValueError("selection changed")
                 except (OSError, ValueError, TypeError) as error:
                     raise SessionAdmissionError("changed") from error
-                data["registry_binding"] = witness
+                data["registry_binding"] = {**previous, **witness}
                 data["registry_workspace"] = str(current)
                 # Publish while both reader locks are still held. _with_state
                 # must not publish later, after a waiting child acquires them.
@@ -330,6 +397,8 @@ def _admit_session(config, event, *, background=False, recovery_state_sha256=Non
                 return {"outcome": "rebound", "previous_selection": previous["selection"],
                         "selection": selected.digest, "workspace": str(current)}, False
         if native and workspace is None:
+            if background:
+                raise SessionAdmissionError("legacy_workspace")
             # Matching old policy supplies a trustworthy workspace witness before
             # future config drift; no worker or recording state needs alteration.
             data["registry_workspace"] = str(current)
@@ -399,7 +468,8 @@ def validate_native_static(value):
     return dict(value)
 
 
-def load_native(value, path, raw, *, cwd=None, workspace_binding=None, expected_selection_digest=None):
+def load_native(value, path, raw, *, cwd=None, workspace_binding=None, expected_selection_digest=None,
+                seed_background=True):
     if workspace_binding is not None or cwd is None:
         raise ValueError("native hook selection requires event workspace, not legacy binding")
     config = validate_native_static(value)
@@ -415,7 +485,8 @@ def load_native(value, path, raw, *, cwd=None, workspace_binding=None, expected_
             config["reader_codex_sha256"] = adapter["reader_codex_sha256"]
     replay = ({"expected_selection_digest": expected_selection_digest}
               if expected_selection_digest is not None else {})
-    return native_capture_selection(config, path, raw, cwd=current, **replay)
+    return native_capture_selection(config, path, raw, cwd=current,
+                                    seed_background=seed_background, **replay)
 
 
 def native_selection_digest(config):
@@ -444,7 +515,8 @@ def native_selection_digest(config):
     return selected.digest
 
 
-def native_capture_selection(config, path, raw, *, cwd, capture_only=False, expected_selection_digest=None):
+def native_capture_selection(config, path, raw, *, cwd, capture_only=False, expected_selection_digest=None,
+                             seed_background=True):
     """Freeze native owner policy for a validated host recipe, without forging one.
 
     Transport/model validation belongs to its host loader. Native policy, exact
@@ -453,10 +525,12 @@ def native_capture_selection(config, path, raw, *, cwd, capture_only=False, expe
     from store_registry import native_selection_budget, NATIVE_SELECTION_TIMEOUT
     with native_selection_budget(NATIVE_SELECTION_TIMEOUT):
         return _native_capture_selection(config, path, raw, cwd=cwd, capture_only=capture_only,
-                                         expected_selection_digest=expected_selection_digest)
+                                         expected_selection_digest=expected_selection_digest,
+                                         seed_background=seed_background)
 
 
-def _native_capture_selection(config, path, raw, *, cwd, capture_only, expected_selection_digest):
+def _native_capture_selection(config, path, raw, *, cwd, capture_only, expected_selection_digest,
+                              seed_background=True):
     from store_registry import native_select
     from rollout_primitives import read_regular
     current = Path(cwd).absolute()
@@ -487,7 +561,8 @@ def _native_capture_selection(config, path, raw, *, cwd, capture_only, expected_
     check = read_regular(Path(path), 8192)
     if len(check) > 8192 or check != raw:
         raise ValueError("native hook adapter changed during selection")
-    from recording_jobs import _config_digest
-    config["_reader_config_pin"] = _config_digest(config)
-    selection(config)
+    current_selection = selection(config)
+    if seed_background:
+        from background_policy import recall_contract, fingerprint
+        config["_reader_config_pin"] = fingerprint(recall_contract(config, current_selection))
     return config

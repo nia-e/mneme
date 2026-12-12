@@ -1,0 +1,182 @@
+{
+  "commands": [
+    "python3.14 -B integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py --output target/background-state-20261026/fixtures/predecessor-01",
+    "python3.14 -B integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py --output target/background-state-20261026/fixtures/predecessor-02",
+    "diff -qr target/background-state-20261026/fixtures/predecessor-01 target/background-state-20261026/fixtures/predecessor-02"
+  ],
+  "declared_classes": [
+    "stale-writer-compatibility"
+  ],
+  "evidence_tier": "component_test",
+  "files": {
+    "claude-reader-v1.json": "a4403377b5e1271434a8fc222290be9dc156e727637c15a7968469f3e0e43aa6",
+    "codex-reader-v2.json": "9f3c4254160df7842c93a18e820eb45387ff59cec8a7dd0338e06a35ee680f42",
+    "generate.py": "7adf28a101cf729214d3ba951a1e8b1af925f2793969def158ee4468f51f06fd",
+    "manifest.json": "649a90955bf43495ca0f107595468d3e4ee3e8181e654015b58ae7a7f21e755e"
+  },
+  "gates": {
+    "COMPAT-01": {
+      "reason": "No live/new reader/writer, admission, retry, publication or migration implementation in this fixture-only contribution.",
+      "status": "not_applicable"
+    },
+    "COMPAT-02": {
+      "reason": "No live/new reader/writer, admission, retry, publication or migration implementation in this fixture-only contribution.",
+      "status": "not_applicable"
+    },
+    "COMPAT-03": {
+      "reason": "No live/new reader/writer, admission, retry, publication or migration implementation in this fixture-only contribution.",
+      "status": "not_applicable"
+    },
+    "COMPAT-04": {
+      "reason": "No live/new reader/writer, admission, retry, publication or migration implementation in this fixture-only contribution.",
+      "status": "not_applicable"
+    },
+    "COMPAT-05": {
+      "reason": "No live/new reader/writer, admission, retry, publication or migration implementation in this fixture-only contribution.",
+      "status": "not_applicable"
+    },
+    "COMPAT-06": {
+      "reason": "Produces real Codex-v2 and Claude-v1 serialized state through unmodified hash-bound 6983606 writer. Both host schemas are genuinely produced, not renamed.",
+      "status": "satisfied"
+    }
+  },
+  "limitations": [
+    "Prior-state producer proof only; does not prove new importer or stale-writer fencing.",
+    "Synthetic canonical telemetry values, not observed spend.",
+    "Regeneration requires named Git object; checked-in fixture reading does not."
+  ],
+  "scope": "Genuine prior-state fixture contribution; parent owns new-format compatibility qualification",
+  "selector": {
+    "declared_classes": [
+      "stale-writer-compatibility"
+    ],
+    "downstream_routing": [],
+    "errors": [],
+    "omissions": [],
+    "path_attestations": [
+      {
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+        "rationale": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation."
+      },
+      {
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+        "rationale": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation."
+      },
+      {
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+        "rationale": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation."
+      },
+      {
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+        "rationale": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation."
+      },
+      {
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+        "rationale": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation."
+      }
+    ],
+    "path_validation": [
+      {
+        "attestation": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation.",
+        "attestation_required": true,
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+        "requirements": []
+      },
+      {
+        "attestation": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation.",
+        "attestation_required": true,
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+        "requirements": []
+      },
+      {
+        "attestation": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation.",
+        "attestation_required": true,
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+        "requirements": []
+      },
+      {
+        "attestation": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation.",
+        "attestation_required": true,
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+        "requirements": []
+      },
+      {
+        "attestation": "Synthetic independently generated predecessor data and provenance for compatibility tests only; no runtime, migration or installed-state mutation.",
+        "attestation_required": true,
+        "path": "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+        "requirements": []
+      }
+    ],
+    "pending_attestations": [],
+    "required_evidence_floor": "component_test",
+    "required_gates": [
+      {
+        "id": "COMPAT-01",
+        "pack": "stale-writer-compatibility"
+      },
+      {
+        "id": "COMPAT-02",
+        "pack": "stale-writer-compatibility"
+      },
+      {
+        "id": "COMPAT-03",
+        "pack": "stale-writer-compatibility"
+      },
+      {
+        "id": "COMPAT-04",
+        "pack": "stale-writer-compatibility"
+      },
+      {
+        "id": "COMPAT-05",
+        "pack": "stale-writer-compatibility"
+      },
+      {
+        "id": "COMPAT-06",
+        "pack": "stale-writer-compatibility"
+      }
+    ],
+    "schema": "mneme.change-gates.v1",
+    "selected_packs": [
+      {
+        "downstream_routing": [],
+        "operation_class": "stale-writer-compatibility",
+        "reference": ".agents/skills/mneme-change-gates/references/stale-writer-compatibility.md",
+        "required_evidence_floor": "component_test",
+        "required_gates": [
+          "COMPAT-01",
+          "COMPAT-02",
+          "COMPAT-03",
+          "COMPAT-04",
+          "COMPAT-05",
+          "COMPAT-06"
+        ]
+      }
+    ],
+    "status": "selected",
+    "touched_paths": [
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json"
+    ],
+    "unclassified_paths": [
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+      "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json"
+    ]
+  },
+  "tests": [
+    "Two independent exact-revision generations matched byte-for-byte for both fixtures and manifest.",
+    "Actual old _valid accepted both generated states; active turn closed, no pending, reservation or worker."
+  ],
+  "touched_paths": [
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json"
+  ]
+}

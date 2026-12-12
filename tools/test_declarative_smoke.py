@@ -29,15 +29,18 @@ class SafetyTests(unittest.TestCase):
             self.assertTrue(Path(env["HOME"]).is_relative_to(root))
             self.assertEqual(env["HF_HUB_OFFLINE"], "1")
 
-    def test_background_lifecycle_seed_uses_canonical_accounting_without_provider(self):
-        import reader_worker
+    def test_background_lifecycle_seed_uses_session_store_without_provider(self):
+        import reader_worker, background_state
         # Execute the actual embedded seed, not a second implementation of it.
         source = ast.parse(smoke_module.BACKGROUND_LIFECYCLE)
         seed = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "seed")
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             service = root / "service.json"
-            service.write_text("{}")
+            # State admission rechecks the actual standalone target contract;
+            # an empty service file is not a checked configuration.
+            service.write_text(json.dumps({"mode": "connect", "url": "http://127.0.0.1:18766/",
+                "database_name": "project", "database_path": str(root / ".mneme/codex-memory.db")}))
             config = {"state_dir": root / "state", "service_config": service,
                       "project_root": root, "reader_model": "gpt-6.1-sol", "librarian_effort": "medium"}
             namespace = {"hashlib": hashlib, "reader_worker": reader_worker, "config": config}
@@ -48,24 +51,21 @@ class SafetyTests(unittest.TestCase):
             with patch("assessment.runtime") as runtime:
                 self.assertTrue(reader_worker._state(config, session, namespace["seed"])[0])
             runtime.assert_not_called()
-            path, _ = reader_worker._paths(config, session)
-            data = json.loads(path.read_bytes())
+            data = background_state.read_reader(config, session)
             self.assertEqual([data[key] for key in ("attempts", "input_tokens", "output_tokens")], [1, 17, 3])
             self.assertTrue(data["ended"])
             self.assertEqual(data["pending"]["turn"], "fixture")
             self.assertIsNone(data["reservation"])
-            def inspect(data):
-                ledger = data["_accounting"]
-                packet = ledger.lookup("user_message", "fixture", hashlib.sha256(b"").hexdigest())
-                return (ledger.usage(packet), ledger.db.execute(
-                    "SELECT status FROM calls WHERE id='smoke:ended-fixture'").fetchone()[0]), False
-            ok, (usage, status) = reader_worker._state(config, session, inspect)
-            self.assertTrue(ok)
+            with background_state.inspect_session(config, session) as store:
+                packet = store.lookup("user_message", "fixture", hashlib.sha256(b"").hexdigest())
+                usage = store.usage(packet)
+                status = store.db.execute(
+                    "SELECT status FROM calls WHERE id='smoke:ended-fixture'").fetchone()[0]
             self.assertEqual([usage[key] for key in ("attempts", "input_tokens", "output_tokens")], [1, 17, 3])
             self.assertEqual(status, "settled")
             reader_worker.reset(config, session)
             reader_worker.end_session(config, session)
-            data = json.loads(path.read_bytes())
+            data = background_state.read_reader(config, session)
             self.assertEqual([data[key] for key in ("attempts", "input_tokens", "output_tokens")], [1, 17, 3])
 
     def test_contact_trap_counts_connections(self):

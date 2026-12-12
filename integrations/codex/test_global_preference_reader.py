@@ -89,11 +89,13 @@ class PreferenceSelectorTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.config = {"project_root": self.root, "service_config": self.root / "project.json",
                        "state_dir": self.root / "state", "reader_model": "gpt-6.1-sol",
                        "librarian_effort": "medium"}
-        self.config["service_config"].write_text("{}")
+        self.config["service_config"].write_text(json.dumps({"mode": "connect",
+            "url": "http://127.0.0.1:18766/", "database_name": "project",
+            "database_path": str(self.root / '.mneme' / 'codex-memory.db')}))
         self.policy = TargetPolicy("global_preference", "user", "/owner/preferences.db", ID7,
                                    str(self.root), str(self.root / "global.json"))
         self.project = {"id": ID1, "summary": "Project observation", "status": "active",
@@ -186,8 +188,7 @@ class PreferenceSelectorTests(unittest.TestCase):
         reader_worker._state(self.config, "s1", ready, create=False)
         result = reader_worker.consume(self.config, event)
         self.assertEqual([c["db_id"] for c in result["cards"]], [ID2, ID7])
-        path, _ = reader_worker._paths(self.config, "s1")
-        ledger = json.loads(path.read_text())["emitted"]
+        ledger = reader_worker.background_state.read_reader(self.config, "s1")["emitted"]
         self.assertEqual(ledger, [[ID2, ID1, "a" * 64], [ID7, ID1, "a" * 64]])
         reader_worker._state(self.config, "s1", ready, create=False)
         self.assertEqual(reader_worker.consume(self.config, event)["outcome"], "duplicate")

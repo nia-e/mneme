@@ -55,7 +55,7 @@ class RecordingMaintenanceTests(unittest.TestCase, RecordingFixture):
         return runtime
 
     def maintained(self,config,job,item,timeout):
-        self.assertEqual(len(self.accounts),1,"usage must settle before optional writes")
+        self.assertEqual(len(self.accounts),1,"the assessment intent must settle before optional writes")
         self.assertEqual(self.state()["jobs"][0]["phase"],"write_intent")
         payload=item["payload"]
         self.assertEqual(payload["action"],"record_finding")
@@ -126,9 +126,10 @@ class RecordingMaintenanceTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.writes,[]);self.assertEqual(self.state()["counts"]["abstained"],1)
         self.assertEqual(self.state()["receipts"][-1]["intent_omissions"],{"proposal":None,"maintenance":{}})
 
-    def test_accounting_failure_blocks_save_and_maintenance(self):
+    def test_settlement_persistence_failure_blocks_save_and_maintenance(self):
         self.maintenance_closed();calls=[]
-        self.step(self.maintenance_runtime(note=True),account=lambda *_:False,native_maintenance=lambda *args:calls.append(args))
+        with patch.object(jobs,"_settle_assessment",return_value=False):
+            self.step(self.maintenance_runtime(note=True),native_maintenance=lambda *args:calls.append(args))
         self.assertEqual(self.writes,[]);self.assertEqual(calls,[])
         self.assertEqual(self.state()["jobs"][0]["reason"],"accounting_unavailable")
 
@@ -153,13 +154,28 @@ class RecordingMaintenanceTests(unittest.TestCase, RecordingFixture):
         receipt=self.state()["receipts"][-1];self.assertEqual(receipt["maintenance_omitted_count"],1)
         self.assertEqual(receipt["outcome"],"verified")
 
-    def test_checked_bridge_uses_one_call_guard_and_no_refresh(self):
+    def test_legacy_checked_bridge_uses_one_call_guard_and_no_refresh(self):
         job={"config_sha256":"binding","db_id":DB_ID};item={"payload":{"action":"record_finding","expected":{},"finding":{}}}
-        with patch("service.load_config",return_value=SimpleNamespace(token_env="",url="http://127.0.0.1:12345/")), patch("recording_jobs._config_digest",return_value="binding"),patch("mcp_client.McpClient") as factory:
+        with patch("service.load_config",return_value=SimpleNamespace(token_env="",url="http://127.0.0.1:12345/")), patch("recording_jobs._legacy_config_digest",return_value="binding"),patch("mcp_client.McpClient") as factory:
             client=factory.return_value;client.concern_checked.return_value={"sent":True}
             self.assertEqual(jobs._native_maintenance(self.config,job,item,2),{"sent":True})
             client.concern_checked.assert_called_once_with("project",item["payload"],expected_db_id=DB_ID)
             client.call_tool.assert_not_called();client.close.assert_called_once()
+
+    def test_direct_semantic_maintenance_rejects_any_branch_not_known_unsent(self):
+        job = {"job_contract": {}, "db_id": DB_ID}
+        for status in (None, "write_intent", "applied", "unchanged", "unresolved"):
+            with self.subTest(status=status):
+                item = {"payload": {"action": "record_finding"}}
+                if status is not None:
+                    item["status"] = status
+                original = copy.deepcopy(item)
+                with patch.object(jobs, "_legacy_effect_target") as target, \
+                     patch("service.load_config") as load, patch("mcp_client.McpClient") as client:
+                    with self.assertRaisesRegex(ValueError, "native_maintenance_not_known_unsent"):
+                        jobs._native_maintenance(self.config, job, item, 2)
+                target.assert_not_called(); load.assert_not_called(); client.assert_not_called()
+                self.assertEqual(item, original)
 
     def test_multiple_findings_have_independent_outcomes_after_one_assessment(self):
         self.maintenance_closed(multiple=True);calls=[]

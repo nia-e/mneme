@@ -13,6 +13,7 @@ import itertools
 import os
 from pathlib import Path
 import re
+import sqlite3
 import time
 
 import host_files
@@ -482,9 +483,16 @@ def enqueue(config, envelope):
         return {"outcome": "refused", "id": identifier, "reason": "nomination_or_policy_refused"}
 
 
-def _foreground(config, event, pin):
+def _foreground(config, event):
     """Read the current lifecycle only; never use or mutate the recall-ready slot."""
+    import background_state
     import reader_worker
+    from registry_runtime import reader_session_current
+    # The outbox carries a capture-policy witness. Foreground liveness belongs
+    # to recall's independent semantic contract, not that capture digest.
+    pin = reader_worker._config_current(config)
+    if pin is None:
+        return False
     path, lock = reader_worker._paths(config, event["session_id"])
     # Do not follow a substituted reader-directory symlink on Unix. Existing
     # historical 0755 state directories remain allowed; state files are private.
@@ -493,9 +501,12 @@ def _foreground(config, event, pin):
     fd = host_files.open_regular(lock, os.O_RDWR)
     try:
         host_files.lock_file(fd, exclusive=False, blocking=False)
-        data = _read(path, reader_worker.MAX_STATE)
-        active = data.get("active") if reader_worker._valid(data, config) else None
-        return (data.get("config_pin") == pin and isinstance(active, dict)
+        data = background_state.read_reader(config, event["session_id"], locked=True)
+        if not reader_worker._valid(data, config):
+            return False
+        active = data.get("active")
+        return (reader_session_current(config, event["session_id"])
+                and data.get("config_pin") == pin and isinstance(active, dict)
                 and active.get("turn") == event["turn_id"] and active.get("closed") is False
                 and data.get("fence") == reader_worker._fence(config, event["session_id"]))
     finally:
@@ -569,7 +580,7 @@ def consume(config, event, max_bytes):
         selected, pin, _ = _current(config)
         if event.get("cwd") != selected.cwd:
             return {"outcome": "suppressed", "ids": [], "reason": "workspace_changed"}
-        if not _foreground(config, event, pin):
+        if not _foreground(config, event):
             return {"outcome": "deferred", "ids": [], "reason": "no_current_open_turn"}
         with _locked(config, create=False) as (path, _fresh):
             state = _load(path, source_host=host)
@@ -596,7 +607,7 @@ def consume(config, event, max_bytes):
                 offered.append(value); entries.append(entry); rendered = candidate
             # Notice/interrupt can race the queue lock: re-read the current
             # lifecycle before publication. There is no claim of model receipt.
-            if offered and not _foreground(config, event, pin):
+            if offered and not _foreground(config, event):
                 return {"outcome": "deferred", "ids": [], "reason": "foreground_changed"}
             if offered:
                 current = _current(config)
@@ -621,5 +632,5 @@ def consume(config, event, max_bytes):
         return {"outcome": "unavailable", "ids": [], "reason": "outbox_or_lifecycle_missing"}
     except (OSError, TimeoutError):
         return {"outcome": "unavailable", "ids": [], "reason": "local_outbox_unavailable"}
-    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, sqlite3.Error):
         return {"outcome": "refused", "ids": [], "reason": "outbox_or_policy_refused"}

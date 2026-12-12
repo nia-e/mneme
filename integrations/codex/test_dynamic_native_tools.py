@@ -42,6 +42,7 @@ class DynamicNativeToolsTests(unittest.TestCase):
             selected = native_select(self.config, 'mnemed', self.root)
         frozen = selected.to_dict()
         config = {'frozen_selection': frozen, 'project_root': str(self.root),
+                  'state_dir': str(self.root / 'state'),
                   'schema': 'mneme.codex-hooks.config.v13'}
         with patch.dict(os.environ, {'PATH': str(first.parent)}):
             digest = config_digest(config)

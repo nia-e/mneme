@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import hooks
 import install
+import background_config
 import recording_contract as contract
 import recording_jobs as jobs
 import reader_runtime
@@ -70,23 +71,32 @@ class ProjectFocusTests(unittest.TestCase):
         self.assertEqual(contract.instructions_for(context), contract.BASE_INSTRUCTIONS)
         self.assertFalse((self.root / "state").exists())
 
-    def test_frozen_load_and_add_edit_remove_pins(self):
+    def test_focus_add_edit_remove_changes_capture_not_unrelated_recall(self):
         absent = self.load()
+        absent_capture = background_config.capture_pin(absent)
         self.write_focus()
         present = self.load()
-        self.assertNotEqual(absent["_reader_config_pin"], present["_reader_config_pin"])
-        self.assertIsNone(reader_worker._config_current(absent))
+        present_capture = background_config.capture_pin(present)
+        self.assertNotEqual(absent_capture, present_capture)
+        self.assertEqual(absent["_reader_config_pin"], present["_reader_config_pin"])
+        self.assertEqual(reader_worker._config_current(absent), absent["_reader_config_pin"])
+        self.assertFalse(reader_worker._capture_current(absent))
         self.write_focus("Changed capture priorities.")
         edited = self.load()
+        edited_capture = background_config.capture_pin(edited)
         self.assertEqual(present["_project_focus"], FOCUS)
-        self.assertIsNone(reader_worker._config_current(present))
-        self.assertNotEqual(edited["_reader_config_pin"], present["_reader_config_pin"])
+        self.assertFalse(reader_worker._capture_current(present))
+        self.assertNotEqual(edited_capture, present_capture)
+        self.assertEqual(edited["_reader_config_pin"], present["_reader_config_pin"])
         self.focus.unlink()
         removed = self.load()
+        self.assertEqual(background_config.capture_pin(removed), absent_capture)
         self.assertEqual(removed["_reader_config_pin"], absent["_reader_config_pin"])
-        self.assertIsNone(reader_worker._config_current(edited))
+        self.assertFalse(reader_worker._capture_current(edited))
         self.write_focus("")
-        self.assertNotEqual(self.load()["_reader_config_pin"], absent["_reader_config_pin"])
+        empty = self.load()
+        self.assertNotEqual(background_config.capture_pin(empty), absent_capture)
+        self.assertEqual(empty["_reader_config_pin"], absent["_reader_config_pin"])
 
     def test_invalid_text_and_size_are_actionable(self):
         self.write_focus()
@@ -170,14 +180,37 @@ class ProjectFocusTests(unittest.TestCase):
         self.assertIsNone(self.load()["_project_focus"])
 
     def test_focus_change_during_config_load_is_refused(self):
-        with patch("recording_jobs.load_project_focus", side_effect=[FOCUS, FOCUS, "new policy"]):
+        self.write_focus()
+        original = jobs.load_project_focus
+        reads = []
+        def changed_after_first_read(config):
+            value = original(config)
+            reads.append(value)
+            if len(reads) == 1:
+                self.write_focus("new policy")
+            return value
+        with patch("recording_jobs.load_project_focus", side_effect=changed_after_first_read):
             with self.assertRaisesRegex(hooks.HookError, "changed during load"):
                 self.load()
+        self.assertEqual(reads[0], FOCUS)
+        self.assertIn("new policy", reads[1:])
 
     def test_pin_cannot_bind_another_policy_to_frozen_text(self):
-        with patch("recording_jobs.load_project_focus", side_effect=[FOCUS, "different policy", FOCUS]):
+        self.write_focus()
+        original = jobs.load_project_focus
+        reads = []
+        def changes_during_pin_reload(config):
+            value = original(config)
+            reads.append(value)
+            if len(reads) == 1:
+                self.write_focus("different policy")
+            elif len(reads) == 2:
+                self.write_focus()
+            return value
+        with patch("recording_jobs.load_project_focus", side_effect=changes_during_pin_reload):
             with self.assertRaisesRegex(hooks.HookError, "snapshot unavailable or changed"):
                 self.load()
+        self.assertEqual(reads[:3], [FOCUS, "different policy", FOCUS])
 
     def test_all_focus_routing_maintenance_preference_combinations_fit(self):
         for routed, maintenance, preferences in product((False, True), repeat=3):
@@ -209,24 +242,38 @@ class ProjectFocusTests(unittest.TestCase):
                 self.assertEqual(context.authored_bytes, len(prompt.encode()) + len(contract.instructions_for(context).encode())
                                  + len(contract._encoded(contract.schema_for(context))))
 
-    def test_reload_invalidates_ready_work_without_new_allowance(self):
+    def test_capture_policy_reload_preserves_unrelated_ready_recall_and_call_identity(self):
         old = self.load()
         event = {"session_id": "focus-session", "turn_id": "t1", "prompt": "Inspect storage invariants"}
-        reader_worker.notice(old, event, True)
+        self.assertEqual(reader_worker.notice(old, event, True), {"outcome": "queued"})
+        card = {"id": DB_ID, "summary": "Existing storage invariant", "status": "active",
+                "source": "fixture", "fingerprint": "a" * 64}
         def spent(data):
-            data.update(attempts=3, input_tokens=91, output_tokens=12)
+            store = data["_store"]
+            pending = data["pending"]
+            packet = store.lookup("user_message", pending["turn"], pending["request"])
+            self.assertTrue(store.reserve(packet, "focus-fixture-selector", pending))
+            self.assertTrue(store.settle("focus-fixture-selector", {"provider_attempt": True,
+                "usage": {"input_tokens": 91, "output_tokens": 12}}))
+            data.update(pending=None, ready={**pending, "cards": [card], "db_id": DB_ID,
+                                             "fence": data["fence"]})
             return None, True
         self.assertTrue(reader_worker._state(old, "focus-session", spent)[0])
-        path, _ = reader_worker._paths(old, "focus-session")
-        before = json.loads(path.read_bytes())
+        before = reader_worker.background_state.read_reader(old, "focus-session")
+        self.assertEqual((before["attempts"], before["input_tokens"], before["output_tokens"]), (1, 91, 12))
         self.write_focus()
         new = self.load()
-        reader_worker.notice(new, {**event, "turn_id": "t2"}, True)
-        after = json.loads(path.read_bytes())
-        self.assertNotEqual(before["generation"], after["generation"])
-        for field in ("attempts", "input_tokens", "output_tokens"):
+        self.assertFalse(reader_worker._capture_current(old))
+        self.assertEqual(reader_worker.notice(new, event, True), {"outcome": "replay"})
+        after = reader_worker.background_state.read_reader(new, "focus-session")
+        for field in ("generation", "context_generation", "epoch", "active", "pending", "ready",
+                      "attempts", "input_tokens", "output_tokens"):
             self.assertEqual(after[field], before[field])
-        self.assertIsNone(after["ready"])
+        with reader_worker.background_state.inspect_session(new, "focus-session") as store:
+            self.assertEqual(store.db.execute("SELECT id,status FROM calls").fetchall(),
+                             [("focus-fixture-selector", "settled")])
+        self.assertEqual(reader_worker.consume(new, event)["cards"], [card])
+        self.assertEqual(reader_worker.consume(new, event)["cards"], [])
 
     def test_scoped_packet_exact_budget_and_no_evidence_id(self):
         self.source.write(source.opening() + [source.assistant(), source.event("task_complete")])
@@ -317,9 +364,9 @@ class ProjectFocusTests(unittest.TestCase):
         config = prefix / "config/hooks.json"
         for name in ("hooks.py", "recording_jobs.py", "recording_contract.py", "reader_runtime.py"):
             self.assertEqual((prefix / "lib" / name).read_bytes(), (Path(__file__).parent / name).read_bytes())
-        code = ("import hooks,recording_jobs; from pathlib import Path; "
+        code = ("import hooks,background_config; from pathlib import Path; "
                 f"c=hooks._config(Path({str(config)!r})); assert c['_project_focus']=={FOCUS!r}; "
-                "assert c['_reader_config_pin']==recording_jobs._config_digest(c); print('copied-project-focus: ok')")
+                "assert c['_reader_config_pin']==background_config.recall_pin(c); print('copied-project-focus: ok')")
         result = subprocess.run([sys.executable, "-B", "-c", code], cwd=prefix / "lib",
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -46,7 +46,7 @@ def subscription_environment(budget):
     env.update(auth_env)
     env.update({"CLAUDE_CODE_SAFE_MODE": "1", "CLAUDE_CODE_MAX_RETRIES": "0",
                 "CLAUDE_CODE_RETRY_WATCHDOG": "0", "CLAUDE_ENABLE_STREAM_WATCHDOG": "0",
-                "CLAUDE_ENABLE_BYTE_WATCHDOG": "0", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(budget.output_tokens),
+                "CLAUDE_ENABLE_BYTE_WATCHDOG": "0", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(budget.assessment_output_tokens),
                 "CLAUDE_CODE_SKIP_PROMPT_HISTORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
                 "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
                 "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
@@ -98,7 +98,7 @@ class ClaudeRuntime(AssessmentMixin):
         self.scratch_dir = Path(scratch_dir)
         self.process = self._pipe = self._own_cwd = None
         self._lock = threading.Lock()
-        self._closed = self._halted = self._assessment_attempt = False
+        self._closed = self._assessment_attempt = False
         self._current_usage = None
 
     def __enter__(self):
@@ -222,8 +222,15 @@ class ClaudeRuntime(AssessmentMixin):
                 provider_error = True
             if kind == "result":
                 result = event
-                self._current_usage = result_usage(result)
-                mismatch |= set(result["modelUsage"]) != {self.budget.model}
+                # Explicit model identities remain part of the provider
+                # contract even when their numeric usage is absent or invalid.
+                models = result.get("modelUsage")
+                if isinstance(models, dict):
+                    mismatch |= any(model != self.budget.model for model in models)
+                try:
+                    self._current_usage = result_usage(result)
+                except TransportError:
+                    self._current_usage = None
                 continue
             if kind == "system" and event.get("subtype") == "init" and not initialized:
                 initialized = True
@@ -264,7 +271,7 @@ class ClaudeRuntime(AssessmentMixin):
             raise TransportError("timeout")
         exit_code = self.process.wait(timeout=remaining)
         if result is None:
-            raise TransportError("usage_unknown")
+            raise TransportError("provider_error")
         outcome = "completed"
         # Success-shaped results can still be cancellation or an injected turn.
         # Absence/null is the documented legacy/unstamped own-prompt form;

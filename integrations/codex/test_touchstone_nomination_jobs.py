@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import recording_contract as contract
 import recording_jobs as jobs
 import reader_worker as reader
+import background_state
 import hooks
 import touchstone_handoff as handoff
 from fixture_recording import RecordingFixture, SESSION, DB_ID
@@ -66,7 +67,7 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
         self.config.pop("service_config")
         self.config.update(schema="mneme.codex-hooks.config.v12", memory_scope="registry",
                            project_root=self.root, state_dir=self.root / "state",
-                           memory_mode="async", ttl_seconds=600)
+                           memory_mode="async", recall_mode="automatic", ttl_seconds=600)
         self.refresh()
         self.identity.side_effect = lambda *args, **kwargs: {"outcome": "ok", "db_id": DB_ID,
             "native_work": {"decoded_bytes": kwargs["spent_native_bytes"] + 100}}
@@ -86,13 +87,19 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
     def outbox(self):
         return json.loads((self.config["state_dir"] / "touchstone-handoff" / "state.json").read_text())
 
-    def run_one(self, runtime=None, **callbacks):
+    def run_one(self, runtime=None):
         runtime = runtime or NominationRuntime(self)
-        worked = jobs.step(self.config, SESSION, runtime,
-            callbacks.get("reserve", self.reserve), callbacks.get("account", self.account))
+        worked = jobs.step(self.config, SESSION, runtime)
         self.native.assert_not_called()
         self.maintenance.assert_not_called()
         return worked, runtime
+
+    def reader_state(self):
+        with background_state.inspect_session(self.config, SESSION) as store:
+            state = store.load_reader()
+            self.assertIsNotNone(state)
+            store.mirror(state)
+            return state
 
     def receipt(self):
         return self.state()["receipts"][-1]
@@ -138,8 +145,13 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_real_next_prompt_hook_offers_once_without_memory_delivery_or_native_save(self):
         hook_config = self.root / "hook-config.json"
-        hook_config.write_text("{}")
-        self.config["_config_path"] = hook_config
+        hook_config.write_text(json.dumps({"schema": "mneme.codex-hooks.config.v12",
+            "memory_scope": "registry", "state_dir": str(self.config["state_dir"]),
+            "store_registry": str(self.registry), "memory_mode": "async",
+            "reader_model": self.config["reader_model"], "librarian_effort": "medium",
+            "recording_mode": "automatic", "reader_codex": "codex"}))
+        self.config = hooks._config(hook_config, cwd=self.root,
+            workspace_binding={"workspace_root": str(self.root), "workspace_origin": str(self.root)})
         self.closed()
         self.run_one()
         identifier = self.receipt()["nomination"]["id"]
@@ -167,8 +179,7 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(entry["status"], "emitted")
         self.assertNotIn("envelope", entry)
         self.assertEqual(self.outbox()["emitted"], 1)
-        ok, state = reader._state(self.config, SESSION, lambda value: (copy.deepcopy({key: item for key, item in value.items() if key != "_accounting"}), False), create=False)
-        self.assertTrue(ok)
+        state = self.reader_state()
         self.assertEqual(state["active"]["turn"], "turn-2")
         self.assertFalse(state["active"]["closed"])
         self.assertIsNone(state["ready"])
@@ -177,14 +188,14 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_crash_after_enqueue_exact_replay_without_new_provider_or_owner_work(self):
         self.closed()
-        original = jobs._write
+        original = jobs._persist
 
-        def fail_terminal_once(path, data):
+        def fail_terminal_once(store, data):
             if data["receipts"] and "nomination" in data["receipts"][-1]:
                 raise OSError("synthetic receipt persistence failure after durable enqueue")
-            original(path, data)
+            original(store, data)
 
-        with patch.object(jobs, "_write", side_effect=fail_terminal_once):
+        with patch.object(jobs, "_persist", side_effect=fail_terminal_once):
             _, runtime = self.run_one()
         frozen = copy.deepcopy(self.state()["jobs"][0])
         self.assertEqual(frozen["phase"], "nomination_frozen")
@@ -198,17 +209,14 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(len(self.accounts), 1)
         self.assertEqual(self.identity.call_count, 1)
 
-    def test_real_reader_accounting_is_charged_once_and_not_reset_by_replay(self):
+    def test_shared_execution_store_records_one_attempt_without_replay(self):
         self.closed()
         reader.notice(self.config, self.event(), False)
         reader.close_turn(self.config, SESSION, "turn-1")
-        reserve = lambda key: reader._recording_reserve(self.config, SESSION, key)
-        account = lambda key, result: reader._recording_account(self.config, SESSION, key, result)
         with patch.object(jobs, "_publish_nomination"):
-            _, runtime = self.run_one(reserve=reserve, account=account)
-        self.run_one(runtime, reserve=reserve, account=account)
-        ok, accounting = reader._state(self.config, SESSION, lambda data: (copy.deepcopy({key: item for key, item in data.items() if key != "_accounting"}), False), create=False)
-        self.assertTrue(ok)
+            _, runtime = self.run_one()
+        self.run_one(runtime)
+        accounting = self.reader_state()
         self.assertEqual((accounting["attempts"], accounting["input_tokens"], accounting["output_tokens"]), (1, 20, 5))
         self.assertFalse(accounting["unknown_usage"])
         self.assertIsNone(accounting["reservation"])
@@ -256,23 +264,28 @@ class NominationJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.receipt()["reason"], "config_changed")
         self.assertEqual(len(runtime.calls), 1)
 
-    def test_unknown_usage_keeps_unresolved_paid_intent_without_handoff_or_retry(self):
+    def test_missing_usage_does_not_block_valid_nomination_or_allow_replay(self):
         self.closed()
         runtime = NominationRuntime(self, transform=lambda result: {**result, "usage": None})
-        with patch.object(handoff, "enqueue") as enqueue:
-            self.run_one(runtime)
-            self.assertFalse(self.run_one(runtime)[0])
-        enqueue.assert_not_called()
+        self.run_one(runtime)
+        self.assertFalse(self.run_one(runtime)[0])
         state = self.state()
-        self.assertTrue(state["usage_unknown"])
-        self.assertEqual((state["jobs"][0]["phase"], state["jobs"][0]["reason"]), ("unresolved", "usage_unknown"))
+        self.assertFalse(state["usage_unknown"])
+        with background_state.inspect_session(self.config, SESSION) as store:
+            telemetry = {}
+            store.mirror(telemetry)
+        self.assertTrue(telemetry["unknown_usage"])
+        self.assertEqual(state["jobs"], [])
+        self.assertEqual(self.receipt()["nomination"]["outcome"], "queued")
+        self.assertEqual(len(self.outbox()["entries"]), 1)
         self.assertEqual(len(runtime.calls), 1)
         self.assertNotIn(BODY, json.dumps(state))
 
-    def test_accounting_failure_never_hands_off_or_retries(self):
+    def test_settlement_persistence_failure_never_hands_off_or_retries(self):
         self.closed()
-        with patch.object(handoff, "enqueue") as enqueue:
-            _, runtime = self.run_one(account=lambda key, result: False)
+        with patch.object(handoff, "enqueue") as enqueue, \
+             patch.object(jobs, "_settle_assessment", return_value=False):
+            _, runtime = self.run_one()
             self.assertFalse(self.run_one(runtime)[0])
         enqueue.assert_not_called()
         self.assertEqual(self.state()["jobs"][0]["reason"], "accounting_unavailable")

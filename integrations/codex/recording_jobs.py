@@ -1,7 +1,8 @@
 """Bounded, opt-in source-turn recording lane; never a second worker or transcript archive.
 
-Terminal jobs compact to a monotonic source-start watermark. Unfinished/ambiguous
-jobs, not completed turns, consume capacity. Fresh startup can admit its first
+Terminal jobs retain a source-start watermark and a small replay identity.
+Only runnable jobs consume queue capacity; unsettled intents stay inspectable.
+Fresh startup can admit its first
 already-started open turn; retired resumes baseline existing bytes and cannot
 rediscover old completed turns. A provider reservation or write intent is never
 replayed after uncertainty. Public observations live only in the worker's RAM.
@@ -57,17 +58,10 @@ ID = re.compile(r"[A-Za-z0-9_:.-]{1,160}\Z")
 ULID = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}\Z")
 
 
-class _ActivityTransaction(dict):
-    """Ephemeral outbox; never serialized into control state."""
-    def __init__(self, data):
-        super().__init__(data)
-        self.activity = []
-
-
 def _capture_activity(data, job, outcome, reason, receipt=None):
     """Snapshot only already-retained native evidence; never infer SAVE from verified."""
     try:
-        if not isinstance(data, _ActivityTransaction) or job.get("source_host", "codex") != "codex":
+        if not hasattr(data, "activity") or job.get("source_host", "codex") != "codex":
             return
         origin = {"turn": job["turn_id"], "generation": None, "context_generation": None,
                   "attempt": job["key"]}
@@ -138,7 +132,7 @@ def _capture_admission(data, job, observation):
     try:
         packet = job.get("delivery")
         frozen = job.get("frozen_selection")
-        if (not isinstance(data, _ActivityTransaction) or not isinstance(packet, dict)
+        if (not hasattr(data, "activity") or not isinstance(packet, dict)
                 or not isinstance(frozen, dict) or not isinstance(frozen.get("cwd"), str)):
             return  # No existing historical workspace witness means no coverage.
         state = observation["coverage"]["memory_delivery"]
@@ -212,6 +206,7 @@ def _directory(config):
 
 
 def _path(config, session):
+    """Retained legacy JSON path; new work is owned by background_state."""
     return _directory(config) / (digest(session.encode()) + ".json")
 
 
@@ -251,28 +246,50 @@ def _cancel_marker(config, session, turn=None):
             "turn_id": targeted["turn_id"]}
 
 
-def _clean_turn_cancels(config, session, data):
+def _clean_turn_cancels(config, session, store):
     if capture_source.source_host(config) != "claude_code":
         return
     prefix = digest(session.encode()) + "-"
-    active = {_cancel_path(config, session, job["turn_id"]).name for job in data["jobs"]}
     cap = MAX_LEDGERS * (MAX_JOBS + 3) + 2
-    for candidate in itertools.islice(_directory(config).iterdir(), cap):
+    try:
+        candidates = _directory(config).iterdir()
+    except FileNotFoundError:
+        return
+    for candidate in itertools.islice(candidates, cap):
         if (candidate.name.startswith(prefix) and re.fullmatch(r"[a-f0-9]{64}-[a-f0-9]{64}\.cancel", candidate.name)
-                and candidate.name not in active):
-            candidate.unlink(missing_ok=True)
+                and (marker := _read_cancel_marker(candidate)) is not None
+                and marker["turn_id"] is not None):
+            # Unsettled and unsupported work is not in the runnable projection.
+            # Its fence is still evidence: never infer absence from that view.
+            retained = store.recording_turn(marker["turn_id"])
+            if retained is None:
+                continue
+            job = store.get_recording_job(retained["key"], include_unsettled=True)
+            if job is None and store.recording_counts()["unsupported"] == 0:
+                candidate.unlink(missing_ok=True)
 
 
 def _signal_cancel(config, session, turn):
     """Fence outside the optional queue lock; contention must not lose Interrupt."""
     path = _cancel_path(config, session, turn)
-    # No admitted work exists without its ledger; avoid lifetime orphan markers.
-    if not _path(config, session).exists():
+    from background_state import inspect_session
+    # This read does not acquire the shared writer lock. An Interrupt must be
+    # able to fence an in-flight effect while a foreground transaction is busy.
+    try:
+        with inspect_session(config, session) as store:
+            data = store.load_recording()
+            if data is None:
+                return
+            if capture_source.source_host(config) == "claude_code" and turn is not None:
+                retained = store.recording_turn(turn)
+                if retained is None:
+                    return
+                job = store.get_recording_job(retained["key"], include_unsettled=True)
+                if job is None and store.recording_counts()["unsupported"] == 0:
+                    return  # A stale StopFailure cannot affect another turn.
+    except FileNotFoundError:
         return
-    if capture_source.source_host(config) == "claude_code" and turn is not None:
-        data = _load(_path(config, session), session, config)
-        if not any(job["turn_id"] == turn for job in data["jobs"]):
-            return  # A stale StopFailure cannot mint an orphan or affect another turn.
+    host_files.ensure_state_directory(path.parent)
     host_files.atomic_write(path, encoded({"token": secrets.token_hex(32), "turn_id": turn}))
 
 
@@ -356,12 +373,38 @@ def revalidate_project_focus(store, job):
         raise ValueError("project capture policy changed; reload before work")
 
 
+def _checked_config(config):
+    """Reload checked policy, while keeping project prose a live prerequisite."""
+    from background_config import current_config
+    current = current_config(config)
+    if (current.get("memory_scope", "project") == "project"
+            and "frozen_selection" not in current
+            and current.get("recording_mode") == "automatic"
+            and current.get("memory_mode", current.get("recall_mode")) == "async"):
+        current["_project_focus"] = load_project_focus(current)
+    return current
+
+
+def _policy_snapshot(config):
+    from background_config import checked_targets
+    current = _checked_config(config)
+    return current, checked_targets(current)
+
+
 def _config_digest(config):
+    """Current capture meaning; no executable, model, or configuration-byte pin."""
+    from background_policy import capture_contract, fingerprint
+    current, selected = _policy_snapshot(config)
+    return fingerprint(capture_contract(current, selected))
+
+
+def _legacy_config_digest(config):
+    """Retained exact proof for a pre-contract job; never mint a new contract."""
     host = capture_source.source_host(config)
     assessor = capture_source.assessor(config)
     if "frozen_selection" in config:
-        from registry_recording import config_digest
-        value = config_digest(config)
+        from registry_recording import legacy_config_digest
+        value = legacy_config_digest(config)
         return value if host == "codex" else digest(encoded([host, assessor, value]))
     raw = read_regular(Path(config["service_config"]), 8192)
     if len(raw) > 8192:
@@ -434,9 +477,17 @@ def _misc_routing_provenance(routing, origin, *, db_id):
 
 
 def _unchanged(config, job):
-    """Recheck live eligibility as well as exact config and frozen origin."""
+    """Recheck semantic prerequisites; historical exact witnesses stay exact."""
     try:
-        if _config_digest(config) != job["config_sha256"]:
+        if "job_contract" in job:
+            if ("frozen_selection" in config
+                    and job["job_contract"].get("destination") is not None):
+                from registry_recording import current_target
+                current_target(config, job)
+                return True
+            _check_job_policy(config, job)
+            return True
+        if _legacy_config_digest(config) != job["config_sha256"]:
             return False
         if "frozen_selection" in config:
             return encoded(job.get("frozen_selection")) == encoded(config["frozen_selection"])
@@ -447,8 +498,93 @@ def _unchanged(config, job):
                     and job.get("store_target") == policy.canonical()
                     and job.get("db_alias") == policy.db_alias)
         return True
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
+
+
+def _observed_owners(selected, contract):
+    """Carry historical legacy IDs provisionally, never as a live catalog proof."""
+    from background_policy import LegacyTarget, ObservedOwner, owner_contract
+    from store_registry import Selection, NativeSelection
+    if isinstance(selected, (Selection, NativeSelection)):
+        return ()
+    targets = selected if isinstance(selected, tuple) else (selected,)
+    owners = [entry["owner"] for entry in contract["inputs"]]
+    if contract["destination"] is not None:
+        owners.append(contract["destination"]["owner"])
+    observed = {}
+    for owner in owners:
+        matches = []
+        for target in targets:
+            current = owner_contract(target)
+            if current["db_id"] is None and all(current[key] == owner[key]
+                    for key in ("schema", "kind", "db_alias", "database_path", "workspace_root")):
+                matches.append(target)
+        if len(matches) > 1:
+            raise ValueError("background_owner_changed")
+        if matches:
+            target = matches[0]
+            if not isinstance(target, LegacyTarget):
+                raise ValueError("checked_background_legacy_owner_required")
+            key = (owner["db_alias"], owner["database_path"], owner["workspace_root"])
+            prior = observed.get(key)
+            observed_id = owner.get("observed_db_id", owner["db_id"])
+            if prior is not None and prior.db_id != observed_id:
+                raise ValueError("background_owner_changed")
+            observed[key] = ObservedOwner(target, observed_id)
+    return tuple(observed.values())
+
+
+def _check_job_policy(config, job):
+    from background_policy import check_job_contract
+    current, selected = _policy_snapshot(config)
+    if (current.get("memory_scope") == "misc"
+            and job.get("workspace_binding") != current.get("workspace_binding")):
+        # This retained value is later authored into source/body provenance.
+        # A valid semantic contract cannot bless a contradictory copied origin.
+        raise ValueError("frozen_workspace_changed")
+    observations = _observed_owners(selected, job["job_contract"])
+    check_job_contract(job["job_contract"], current, selected, observed_owners=observations)
+    return current, selected, observations
+
+
+def _legacy_frozen_contract(config, *, destination, db_id, input_db_id, has_inputs):
+    from background_policy import LegacyTarget, ObservedOwner, freeze_job_contract
+    current, selected = _policy_snapshot(config)
+    targets = selected if isinstance(selected, tuple) else (selected,)
+    if not all(isinstance(target, LegacyTarget) for target in targets):
+        raise ValueError("checked_background_legacy_owner_required")
+    primary = targets[0]
+    chosen = (next((target for target in targets if target.policy.scope == "global_preference"), None)
+              if destination == "global_preference" else primary)
+    if chosen is None:
+        raise ValueError("background_destination_changed")
+    observations = [ObservedOwner(primary, input_db_id)]
+    if chosen is not primary:
+        observations.append(ObservedOwner(chosen, db_id))
+    resolved_primary = ObservedOwner(primary, input_db_id)
+    resolved_chosen = ObservedOwner(chosen, db_id)
+    return freeze_job_contract(current, selected,
+        input_stores=(resolved_primary,) if has_inputs else (), destination=resolved_chosen,
+        observed_owners=observations)
+
+
+def _legacy_effect_target(config, job):
+    """Current checked transport for known-unsent work, with no inferred owner."""
+    from background_policy import LegacyTarget, ObservedOwner, matching_owner
+    if job.get("phase") != "frozen":
+        raise ValueError("external_intent_not_known_unsent")
+    current, selected, observations = _check_job_policy(config, job)
+    target = matching_owner(selected, job["job_contract"]["destination"]["owner"],
+                            observed_owners=observations)
+    expected_id = target.db_id if isinstance(target, ObservedOwner) else target.policy.db_id
+    if expected_id != job.get("db_id"):
+        raise ValueError("background_destination_changed")
+    if isinstance(target, ObservedOwner):
+        target = target.original
+    if not isinstance(target, LegacyTarget) or target.policy.db_alias != job.get("db_alias", "project"):
+        raise ValueError("background_destination_changed")
+    return current, target.policy, target.service
 
 
 def _valid(data, session, config=None):
@@ -464,12 +600,11 @@ def _valid(data, session, config=None):
                  and isinstance(data.get("baseline_turn_id"), str) and ID.fullmatch(data["baseline_turn_id"]))
             and type(data.get("watermark")) is int and data["watermark"] >= -1
             and type(data.get("fresh")) is bool and type(data.get("ended")) is bool
-            and isinstance(data.get("counts"), dict) and set(data["counts"]) == set(COUNTERS)
-            and all(type(v) is int and 0 <= v <= 1_000_000 for v in data["counts"].values())
             and isinstance(data.get("receipts"), list) and len(data["receipts"]) <= MAX_RECEIPTS)
 
 
 def _load(path, session, config=None):
+    """Decode a retained legacy ledger for explicit adoption/portable fixtures."""
     raw = read_regular(path, MAX_STATE)
     if len(raw) > MAX_STATE:
         raise ValueError("recording_state_cap")
@@ -479,7 +614,7 @@ def _load(path, session, config=None):
     return data
 
 
-def _write(path, data):
+def _normalize_state(data, *, legacy=False):
     # Optional delivery/diagnostics cannot make an otherwise persistable state
     # fail after phase/reason/receipt growth. Enforce this at the final projection,
     # not merely when the earlier assessment result was attached.
@@ -495,6 +630,13 @@ def _write(path, data):
             job["assessment_diagnostic"] = sanitize_assessment_diagnostic(job["assessment_diagnostic"])
             if len(encoded(job)) > MAX_JOB_BYTES:
                 job.pop("assessment_diagnostic")
+    if not legacy:
+        # The canonical store bounds metadata and each keyed row separately.
+        # Applying the old whole-file cap to this joined view would make valid
+        # additive metadata block lifecycle updates to unrelated rows.
+        if any(len(encoded(job)) > MAX_JOB_BYTES for job in data["jobs"]):
+            raise ValueError("recording_job_cap")
+        return
     raw = encoded(data)
     if len(raw) > MAX_STATE:
         for row in data["jobs"] + data["receipts"]:
@@ -512,7 +654,44 @@ def _write(path, data):
         raw = encoded(data)
     if len(raw) > MAX_STATE or any(len(encoded(j)) > MAX_JOB_BYTES for j in data["jobs"]):
         raise ValueError("recording_state_cap")
-    host_files.atomic_write(path, raw)
+    return raw
+
+
+def _write(path, data):
+    """Legacy fixture codec. Ordinary recording never publishes this format."""
+    host_files.atomic_write(path, _normalize_state(data, legacy=True))
+
+
+def _remember_turn(store, job):
+    admission = job.get("admission", {})
+    if job.get("source_host", "codex") == "claude_code":
+        offset = admission.get("start_offset")
+    else:
+        offset = admission.get("start_record", {}).get("byte_offset")
+    if type(offset) is int and offset >= 0:
+        store.remember_recording_turn(job["turn_id"], job["key"], offset)
+
+
+def _persist(store, data):
+    """Persist one bounded view without replacing unseen historical rows."""
+    _normalize_state(data)
+    for job in data["jobs"]:
+        _remember_turn(store, job)
+    store.save_recording(data)
+
+
+def inspect_state(config, session, *, include_unsettled=True):
+    """Read bounded private control/evidence without creating or repairing it."""
+    from background_state import inspect_session
+    with inspect_session(config, session) as store:
+        data = store.load_recording(include_unsettled=include_unsettled)
+        if data is None:
+            raise FileNotFoundError("recording state is absent")
+        result = json.loads(encoded(data))
+        if data.has_more or data.unsupported:
+            result["inspection_coverage"] = {"jobs_truncated": data.has_more,
+                                              "unsupported_jobs": data.unsupported}
+        return result
 
 
 def _new(session, fresh=False, config=None):
@@ -539,81 +718,77 @@ def _bind_workspace(config, data):
     return True
 
 
-def _transaction(config, session, mutate, *, create=False, fresh=False, lock_timeout=0):
-    """One directory lock; lifecycle callers may wait briefly for contention."""
-    # Revoking a registry destination stops admission/writes, not accounting for
+def _transaction(config, session, mutate, *, create=False, fresh=False, lock_timeout=0, key=None):
+    """One per-session writer lock/SQLite transaction shared with the reader."""
+    # Revoking a destination stops admission/writes, not accounting for
     # work already paid for. Otherwise a config edit after inference strands a
     # known result as an apparent interrupted intent and loses its cancellation.
-    retained_registry = "frozen_selection" in config and not create
-    if ((not retained_registry and not enabled(config))
+    if ((create and not enabled(config))
             or not isinstance(session, str) or not ID.fullmatch(session)):
         return False, None
-    fd = None
     observations = []
+    saved = False
     try:
-        directory = _directory(config)
-        if retained_registry and not _path(config, session).exists():
-            return True, None
-        host_files.ensure_state_directory(directory)
-        fd = host_files.open_regular(directory / ".lock", os.O_CREAT | os.O_RDWR)
-        if lock_timeout > 0:
-            host_files.lock_file_bounded(fd, timeout=lock_timeout)
-        else:
-            host_files.lock_file(fd, blocking=False)
-        path = _path(config, session)
-        if path.exists():
-            data = _load(path, session, config)
-        elif create:
-            scan_cap = 130 if capture_source.source_host(config) == "codex" else MAX_LEDGERS * (MAX_JOBS + 3) + 2
-            entries = list(itertools.islice(directory.iterdir(), scan_cap))
-            scan_full = len(entries) >= scan_cap
-            # Cancellation can race clean retirement. Remove only orphan markers,
-            # never a fence belonging to outstanding or ambiguous work.
-            for candidate in list(entries):
-                orphan = (re.fullmatch(r"[a-f0-9]{64}\.cancel", candidate.name)
-                          and not candidate.with_suffix(".json").exists())
-                if capture_source.source_host(config) == "claude_code" and re.fullmatch(r"[a-f0-9]{64}-[a-f0-9]{64}\.cancel", candidate.name):
-                    orphan = not (directory / (candidate.name[:64] + ".json")).exists()
-                if orphan:
-                    candidate.unlink(); entries.remove(candidate)
-            if scan_full:
+        from background_state import transaction
+        with transaction(config, session, create=create, lock_timeout=lock_timeout) as store:
+            # An unknown work variant is retained, not normalized into empty
+            # work. Other sessions remain independent of this refusal.
+            if store.recording_counts()["unsupported"]:
                 return False, None
-            ledgers = [p for p in entries if re.fullmatch(r"[a-f0-9]{64}\.json", p.name)]
-            if len(ledgers) >= MAX_LEDGERS:
-                for candidate in ledgers:
-                    try:
-                        value = decode_json(read_regular(candidate, MAX_STATE))
-                        if (_valid(value, value.get("session_id"), config) and value["ended"] and not value["jobs"]):
-                            _clean_turn_cancels(config, value["session_id"], value)
-                            candidate.unlink(); candidate.with_suffix(".cancel").unlink(missing_ok=True)
-                            ledgers.remove(candidate)
-                            break
-                    except (OSError, ValueError, TypeError):
-                        continue
-                if len(ledgers) >= MAX_LEDGERS:
-                    return False, None
-            data = _new(session, fresh, config)
-        else:
-            return True, None
-        data = _ActivityTransaction(data)
-        bound = _bind_workspace(config, data)
-        value, changed = mutate(data)
-        if changed or bound:
-            _write(path, data)
-            _clean_turn_cancels(config, session, data)
-            observations = data.activity
+            data = store.load_recording(default=_new(session, fresh, config) if create else None,
+                                        key=key)
+            if data is None:
+                return True, None
+            if data.has_more or not _valid(data, session, config):
+                return False, None
+            data.activity = []
+            data.store = store
+            bound = _bind_workspace(config, data)
+            value, changed = mutate(data)
+            if changed or bound:
+                _persist(store, data)
+                observations = data.activity
+                saved = True
+        if saved:
+            try:
+                from background_state import inspect_session
+                with inspect_session(config, session) as committed:
+                    _clean_turn_cancels(config, session, committed)
+            except (OSError, ValueError):
+                pass  # Cleanup follows commit; its failure is not failed work.
         return True, value
+    except FileNotFoundError:
+        return True, None
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        observations = []
         return False, None
     finally:
-        if fd is not None:
-            os.close(fd)
-        # Never acquire the diagnostics lock while holding a recording lock.
+        # Never acquire the diagnostics lock inside the session transaction.
         _emit_activity(config, observations)
 
 
+def _counter_values(data):
+    original = data.get("counts")
+    counters = original if isinstance(original, dict) else {}
+    values = {key: value if type(value := counters.get(key)) is int and 0 <= value <= 1_000_000 else 0
+              for key in COUNTERS}
+    unknown = (data.get("counts_unknown") is True or not isinstance(original, dict)
+               or set(original) != set(COUNTERS) or any(counters.get(key) != value
+                   or type(counters.get(key)) is not int for key, value in values.items()))
+    return values, unknown
+
+
 def _count(data, name):
-    data["counts"][name] = min(1_000_000, data["counts"][name] + 1)
+    counters, unknown = _counter_values(data)
+    if unknown:
+        data["counts_unknown"] = True
+        if "counts_evidence" not in data:
+            evidence = {"present": "counts" in data, "value": data.get("counts")}
+            raw = encoded(evidence)
+            data["counts_evidence"] = (evidence if len(raw) <= 4096
+                                       else {"sha256": digest(raw), "bytes": len(raw), "omitted": True})
+    counters[name] = min(1_000_000, counters[name] + 1)
+    data["counts"] = counters
 
 
 def _boot_id():
@@ -855,6 +1030,8 @@ def _partial_receipt(job):
 
 
 def _finish(data, job, outcome, reason, receipt=None, diagnostic=None, context_diagnostic=None):
+    if hasattr(data, "store"):
+        _remember_turn(data.store, job)
     job.pop("delivery", None)  # Raw hook text never enters terminal receipts.
     if context_diagnostic is not None:
         job["context_diagnostic"] = context_diagnostic
@@ -1028,13 +1205,18 @@ def notice(config, event):
             return {"outcome": "deferred", "reason": "not_current_open_turn"}
         snapshot_end = capture_source.snapshot_end(config, admission, current)
         start_offset = capture_source.start_offset(config, admission)
-        binding = _config_digest(config)
+        from background_policy import freeze_job_contract
+        current_policy, selected_policy = _policy_snapshot(config)
+        job_contract = freeze_job_contract(current_policy, selected_policy)
         key = digest(encoded(([session, turn, admission.expected_prompt_sha256] if host == "codex"
                               else [host, session, turn, admission.expected_prompt_sha256])))
         pin = capture_source.pin(config, admission)
         def accept(data):
             if _cancel_marker(config, session, turn) != marker:
                 return "cancelled_or_changed_fence", False
+            retained = data.store.recording_turn(turn)
+            if retained is not None:
+                return ("replay" if retained["key"] == key else "identity_conflict"), False
             for job in data["jobs"]:
                 if job.get("turn_id") == turn:
                     return ("replay" if job["key"] == key else "identity_conflict"), False
@@ -1074,7 +1256,8 @@ def notice(config, event):
                 return "capacity", True
             data["jobs"].append({"key": key, "turn_id": turn, "admission": asdict(admission),
                                  "cancel_token": marker["token"],
-                                 "config_sha256": binding, "phase": "admitted", "polls": 0,
+                                 "job_contract": job_contract,
+                                 "phase": "admitted", "polls": 0,
                                  "bytes_read": 0, "records_parsed": 0})
             if host != "codex":
                 data["jobs"][-1].update(source_host=host, assessor=capture_source.assessor(config),
@@ -1107,7 +1290,6 @@ def attach_delivery(config, packet):
     try:
         packet = validate_delivery_packet(packet)
         session, turn = packet["session_id"], packet["turn_id"]
-        binding = _config_digest(config)
         def attach(data):
             if data["ended"]:
                 return "ended", False
@@ -1116,7 +1298,7 @@ def attach_delivery(config, packet):
                 return "missing_or_closed", False
             if "delivery" in job:
                 return "replay", False
-            if (job.get("config_sha256") != binding or _cancelled(config, session, job)
+            if (not _unchanged(config, job) or _cancelled(config, session, job)
                     or job.get("cancel_requested")):
                 return "stale", False
             if len(encoded({**job, "delivery": packet})) > MAX_JOB_BYTES:
@@ -1177,10 +1359,8 @@ def _confirm_claude_boundary(config, event, kind):
     now, monotonic, boot = time.time(), time.monotonic(), _boot_id()
     def confirm(data):
         if kind == "next_prompt":
-            known = {j["turn_id"] for j in data["jobs"]} | {r["turn_id"] for r in data["receipts"]}
-            if data.get("baseline_turn_id") is not None:
-                known.add(data["baseline_turn_id"])
-            if next_turn in known or data["ended"]:
+            known = data.store.recording_turn(next_turn) is not None
+            if known or next_turn == data.get("baseline_turn_id") or data["ended"]:
                 return None, False
         changed = False
         if kind == "session_end" and not data["ended"]:
@@ -1241,8 +1421,7 @@ def close_turn(config, session, turn=None, *, cancel=False, ended=False, stop_re
     """
     if capture_source.source_host(config) == "claude_code" and not cancel:
         return record_stop(config, session, turn, stop_receipt) if stop_receipt is not None else False
-    if (("frozen_selection" not in config and not enabled(config))
-            or not isinstance(session, str) or not ID.fullmatch(session)
+    if (not isinstance(session, str) or not ID.fullmatch(session)
             or (turn is not None and (not isinstance(turn, str) or not ID.fullmatch(turn)))):
         return False
     fenced = True
@@ -1297,31 +1476,72 @@ def _update(config, session, key, mutation):
         if job is None:
             return None, False
         return mutation(data, job), True
-    return _transaction(config, session, change)
+    return _transaction(config, session, change, key=key)
+
+
+def _claim_assessment(config, session, key, fields):
+    """Claim the source job and its one external attempt in the same commit."""
+    def claim(data, current):
+        if current["phase"] != "observing":
+            return False
+        if _cancelled(config, session, current):
+            _finish(data, current, "cancelled", "interrupted_or_invalid_fence")
+            return False
+        owner, _ = data.store.bind("turn_end", current["turn_id"],
+            current["admission"]["expected_prompt_sha256"], publish_end=False)
+        if not data.store.reserve(owner, "recording:" + key, {"recording": key}, stage="recording"):
+            _finish(data, current, "deferred", "assessment_claim_refused")
+            return False
+        current.update(fields, phase="assessing")
+        current.pop("delivery", None)
+        _normalize_context_in_place(current, max_bytes=MAX_JOB_BYTES)
+        if len(encoded(current)) > MAX_JOB_BYTES:
+            current.pop("observation", None)
+        return True
+    ok, claimed = _update(config, session, key, claim)
+    return bool(ok and claimed)
+
+
+def _settle_assessment(config, session, key, result):
+    """Persist attempt disposition; missing usage is only missing telemetry."""
+    try:
+        from background_state import transaction
+        with transaction(config, session, create=False) as store:
+            return store.settle("recording:" + key, result)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        return False
 
 
 def _native_write(config, job, timeout):
     if _is_nomination_job(job):
         raise ValueError("nomination_is_not_native_write_authority")
+    if "save_outcome" in job:
+        raise ValueError("native_save_already_disposed")
     from mcp_client import McpClient
     from service import client_for_service, load_config
     deadline = time.monotonic() + timeout
     from target_policy import policy_for, target_kwargs, target_service_config
     destination = job.get("destination")
-    target = target_kwargs(config, destination=destination) if destination else target_kwargs(config)
-    service_path = target_service_config(config, destination)
-    if target:
-        policy, service = policy_for(service_path, config["project_root"], **target)
-    else:
-        policy, service = None, load_config(service_path)
-    if policy is not None and (job.get("db_alias") != policy.db_alias
-            or job.get("store_target") != policy.canonical()):
-        raise ValueError("frozen_store_target_changed")
-    if _config_digest(config) != job["config_sha256"]:
-        raise ValueError("config_changed")
-    if config.get("memory_scope") == "misc" and not _unchanged(config, job):
-        raise ValueError("frozen_workspace_changed")
+    semantic = "job_contract" in job
     registry = "frozen_selection" in config
+    if semantic and registry:
+        from registry_recording import current_target
+        config, registry_store, policy = current_target(config, job)
+        service = registry_store.service()
+    elif semantic:
+        config, policy, service = _legacy_effect_target(config, job)
+    else:
+        target = target_kwargs(config, destination=destination) if destination else target_kwargs(config)
+        service_path = target_service_config(config, destination)
+        if target:
+            policy, service = policy_for(service_path, config["project_root"], **target)
+        else:
+            policy, service = None, load_config(service_path)
+        if policy is not None and (job.get("db_alias") != policy.db_alias
+                or job.get("store_target") != policy.canonical()):
+            raise ValueError("frozen_store_target_changed")
+        if not _unchanged(config, job):
+            raise ValueError("config_changed")
     if registry:
         from registry_recording import validate_payload, ReadBudgetRefused
         from librarian_policy import resolve
@@ -1412,10 +1632,14 @@ def _native_write(config, job, timeout):
         payload["kind"] = kind
         if policy is not None:
             policy.validate_workspace()
-        if _config_digest(config) != job["config_sha256"]:
+        if not _unchanged(config, job):
             raise ValueError("config_changed")
         if registry:
-            validate_payload(config, job)
+            current_store = validate_payload(config, job)
+            # A semantic refresh can pick a new locator before connection, not
+            # silently replace the exact proof of this already-open request.
+            if current_store != registry_store:
+                raise ValueError("native_request_proof_changed")
         if registry and getattr(policy, "native", False):
             from guidance import revalidate_guidance
             from types import SimpleNamespace
@@ -1449,8 +1673,9 @@ def _native_write(config, job, timeout):
                     raise
             bounded.call = guidance_call
             try:
+                from registry_recording import guidance_binding
                 revalidate_guidance(job["guidance_snapshot"], bounded, registry_store.guidance,
-                                    owner_binding=policy.canonical())
+                                    owner_binding=guidance_binding(registry_store, job, policy=policy))
             except ValueError as error:
                 raise ReadBudgetRefused(str(error)) from error
             # SAVE has no native multi-guide guard. This fresh exact reread is
@@ -1467,8 +1692,6 @@ def _native_write(config, job, timeout):
         # The synchronous verified receipt is historical evidence of this
         # already-completed write. Later registry revocation cannot make the
         # observed acknowledgement disappear or authorize a replay elsewhere.
-        if not registry and _config_digest(config) != job["config_sha256"]:
-            raise ValueError("config_changed_after_write")
         return receipt
     finally:
         client.timeout = min(.1, max(.001, deadline - time.monotonic()))
@@ -1478,21 +1701,26 @@ def _native_write(config, job, timeout):
 def _native_maintenance(config, job, item, timeout):
     if _is_nomination_job(job):
         raise ValueError("nomination_is_not_native_write_authority")
+    if "job_contract" in job and item.get("status") != "pending":
+        raise ValueError("native_maintenance_not_known_unsent")
     if "frozen_selection" in config or job.get("destination") == "global_preference":
         raise ValueError("global_preference_operation")
     from mcp_client import McpClient
     from service import load_config
     deadline = time.monotonic() + timeout
     from target_policy import policy_for, target_kwargs
-    target = target_kwargs(config)
-    if target:
-        policy, service = policy_for(config["service_config"], config["project_root"], **target)
+    if "job_contract" in job:
+        config, policy, service = _legacy_effect_target(config, job)
     else:
-        policy, service = None, load_config(config["service_config"])
-    if policy is not None and (job.get("db_alias") != policy.db_alias
-            or job.get("store_target") != policy.canonical()):
-        raise ValueError("frozen_store_target_changed")
-    if _config_digest(config) != job["config_sha256"]:
+        target = target_kwargs(config)
+        if target:
+            policy, service = policy_for(config["service_config"], config["project_root"], **target)
+        else:
+            policy, service = None, load_config(config["service_config"])
+        if policy is not None and (job.get("db_alias") != policy.db_alias
+                or job.get("store_target") != policy.canonical()):
+            raise ValueError("frozen_store_target_changed")
+    if not _unchanged(config, job):
         raise ValueError("config_changed")
     if config.get("memory_scope") == "misc" and not _unchanged(config, job):
         raise ValueError("frozen_workspace_changed")
@@ -1517,7 +1745,7 @@ def _native_maintenance(config, job, item, timeout):
         client.timeout = min(30, remaining)
         if policy is not None:
             policy.validate_workspace()
-        if _config_digest(config) != job["config_sha256"]:
+        if not _unchanged(config, job):
             raise ValueError("config_changed")
         return client.concern_checked(policy.db_alias if policy is not None else "project", item["payload"], expected_db_id=job["db_id"])
     finally:
@@ -1693,7 +1921,7 @@ def _publish_nomination(config, session, key):
     _update(config, session, key, publish)
 
 
-def step(config, session, runtime, reserve, account, *, native_write=None, native_maintenance=None, reserve_packet=None):
+def step(config, session, runtime, *, native_write=None, native_maintenance=None):
     """Do not let optional journal I/O spend this step's later native budget."""
     scope = None
     try:
@@ -1703,8 +1931,8 @@ def step(config, session, runtime, reserve, account, *, native_write=None, nativ
     except Exception:
         scope = None
     try:
-        return _step(config, session, runtime, reserve, account,
-                     native_write=native_write, native_maintenance=native_maintenance, reserve_packet=reserve_packet)
+        return _step(config, session, runtime,
+                     native_write=native_write, native_maintenance=native_maintenance)
     finally:
         if scope is not None:
             try:
@@ -1713,8 +1941,8 @@ def step(config, session, runtime, reserve, account, *, native_write=None, nativ
                 pass  # Failure to drain diagnostics never changes functional completion.
 
 
-def _step(config, session, runtime, reserve, account, *, native_write=None, native_maintenance=None, reserve_packet=None):
-    """One bounded worker step. Callback accounting is shared with reader usage."""
+def _step(config, session, runtime, *, native_write=None, native_maintenance=None):
+    """One bounded worker step, with execution state shared with the reader."""
     now = time.time()
     def choose(data):
         for job in data["jobs"]:
@@ -1738,7 +1966,7 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
         _update(config, session, key, lambda d, j: _finish(d, j, outcome, reason, receipt, diagnostic, context_diagnostic))
     if job["phase"] in ("assessing", "write_intent"):
         if job["phase"] == "assessing":
-            account(key, {"provider_attempt": True, "usage": None})
+            _settle_assessment(config, session, key, {"provider_attempt": True, "usage": None})
             _transaction(config, session, lambda d: (d.update(usage_unknown=True), True))
         if job["phase"] == "write_intent" and "active_branch" in job:
             def interrupted(_data,current):
@@ -1757,6 +1985,7 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
         finish("deferred", "job_deadline")
         return True
     try:
+        config = _checked_config(config)
         if not _unchanged(config, job):
             finish("deferred", "config_changed"); return True
         if _is_nomination_job(job):
@@ -1923,6 +2152,7 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
                             scope_options["tag_context"] = tags_context
                     # Lookup errors are optional tag omissions, never failed capture.
                     native_seconds_left = native_left()
+            input_db_id = db_id
             prepared, _context = prepare(observation, overlap["cards"], budget=budget, **scope_options)
             if prepared is None:
                 diagnostic = sanitize_assessment_diagnostic({"runtime_reason": _context,
@@ -1935,32 +2165,15 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
             if host == "claude_code":
                 observation_summary.update(turn_finality=source_coverage["turn_finality"],
                                            remaining_transcript=source_coverage["remaining_transcript"])
-            # Persist the one-shot assessment intent before the shared reservation.
-            def assessment_intent(_data, current):
-                if current["phase"] != "observing":
-                    return False
-                if _cancelled(config, session, current):
-                    _finish(_data, current, "cancelled", "interrupted_or_invalid_fence")
-                    return False
-                current.update(phase="assessing", db_id=db_id)
-                current.pop("delivery", None)
-                current["observation"] = observation_summary
-                current["context_diagnostic"] = context_diagnostic
-                _normalize_context_in_place(current, max_bytes=MAX_JOB_BYTES)
-                if len(encoded(current)) > MAX_JOB_BYTES:
-                    current.pop("observation")
+            # There is no crash gap between the source intent and its attempt
+            # claim: both become durable in one session-store transaction.
+            if not _claim_assessment(config, session, key, {
+                    "db_id": db_id, "observation": observation_summary,
+                    "context_diagnostic": context_diagnostic}):
                 return True
-            ok, claimed = _update(config, session, key, assessment_intent)
-            if not ok or not claimed:
-                return True
-            admitted = (reserve_packet(key, {"turn": job["turn_id"],
-                         "request": job["admission"]["expected_prompt_sha256"]})
-                        if reserve_packet is not None else reserve(key))
-            if not admitted:
-                finish("deferred", "shared_budget"); return True
             if (_cancelled(config, session, job)
                     or not _unchanged(config, job)):
-                if not account(key, {"provider_attempt": False}):
+                if not _settle_assessment(config, session, key, {"provider_attempt": False}):
                     _transaction(config, session, lambda d: (d.update(usage_unknown=True), True))
                     finish("unresolved", "accounting_unavailable"); return True
                 finish("cancelled", "interrupted_before_assessment"); return True
@@ -1970,12 +2183,16 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
                 result = {"provider_attempt": True, "usage": None, "reason": "assessment_failed"}
             from assessment import assessment_diagnostic
             diagnostic = assessment_diagnostic(result)
-            if not account(key, result):
+            if not _settle_assessment(config, session, key, result):
                 _transaction(config, session, lambda d: (d.update(usage_unknown=True), True))
                 finish("unresolved", "accounting_unavailable"); return True
-            if result.get("provider_attempt") and result.get("usage") is None:
+            # Losing a provider result is execution uncertainty. Losing only its
+            # token count is not: a validated proposal may still be recorded.
+            if result.get("provider_attempt") and result.get("reason") in {
+                    "assessment_failed", "provider_error", "transport_error", "timeout",
+                    "frame_cap", "invalid_events", "thread_contract", "tool_activity"}:
                 _transaction(config, session, lambda d: (d.update(usage_unknown=True), True))
-                finish("unresolved", "usage_unknown"); return True
+                finish("unresolved", "interrupted_external_intent"); return True
             _transaction(config, session, lambda d: (_count(d, "assessed"), True))
             from recording_contract import sanitize_intent_omissions
             omissions = sanitize_intent_omissions(result.get("intent_omissions"))
@@ -2086,6 +2303,10 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
                 db_id = preference_policy.db_id
             frozen = {"phase": "frozen", "db_id": db_id, "assessment_diagnostic": diagnostic}
             frozen.update(registry_frozen)
+            if not registry_mode:
+                frozen["job_contract"] = _legacy_frozen_contract(config,
+                    destination=destination, db_id=db_id, input_db_id=input_db_id,
+                    has_inputs=bool(overlap["cards"]) or "tag_context" in scope_options)
             if registry_mode and _context.root_user_ref_json is not None:
                 frozen["root_user_ref_json"] = _context.root_user_ref_json
             if preference_policy is not None:
@@ -2390,55 +2611,71 @@ def _step(config, session, runtime, reserve, account, *, native_write=None, nati
 
 
 def drain_status(config, session_ids):
+    from background_state import inspect_session
     result = {"schema": "mneme." + capture_source.provenance(config) + "-recording.drain.v1", "pending": 0, "unresolved": 0,
-              "usage_unknown": False, "counts": {k: 0 for k in COUNTERS}, "ledgers": [], "truncated": False}
-    if "frozen_selection" not in config and not enabled(config):
-        return result
+              "usage_unknown": False, "counts": {k: 0 for k in COUNTERS}, "counts_unknown": False,
+              "ledgers": [], "truncated": False}
     if not isinstance(session_ids, (list, tuple)) or len(session_ids) > MAX_LEDGERS:
         result.update(truncated=True, usage_unknown=True); return result
     for session in dict.fromkeys(session_ids):
-        def status(data):
-            pending = sum(j["phase"] != "unresolved" for j in data["jobs"])
-            unresolved = len(data["jobs"]) - pending
-            return {"session_id": session, "pending": pending, "unresolved": unresolved,
-                    "counts": dict(data["counts"]), "usage_unknown": data.get("usage_unknown") is True}, False
-        ok, row = _transaction(config, session, status)
-        if not ok:
+        try:
+            with inspect_session(config, session) as store:
+                data = store.load_recording()
+                if data is None:
+                    continue
+                counts = store.recording_counts()
+                counters, unknown = _counter_values(data)
+                row = {"session_id": session, "pending": counts["active"], "unresolved": counts["unsettled"],
+                       "counts": counters, "usage_unknown": data.get("usage_unknown") is True,
+                       "counts_unknown": unknown}
+                if counts["unsupported"]:
+                    result.update(truncated=True, usage_unknown=True)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
             result.update(truncated=True, usage_unknown=True)
-        elif row is not None:
-            result["pending"] += row["pending"]; result["unresolved"] += row["unresolved"]
-            result["usage_unknown"] |= row.pop("usage_unknown")
-            result["ledgers"].append(row)
-            for key in COUNTERS:
-                result["counts"][key] += row["counts"][key]
+            continue
+        result["pending"] += row["pending"]; result["unresolved"] += row["unresolved"]
+        result["usage_unknown"] |= row.pop("usage_unknown")
+        result["counts_unknown"] |= row["counts_unknown"]
+        result["ledgers"].append(row)
+        for key in COUNTERS:
+            result["counts"][key] += row["counts"][key]
     return result
 
 
 def export_receipts(config, session_ids):
     """Bounded private harness projection; never actor context or transcript export."""
+    from background_state import inspect_session
     result = {"schema": "mneme." + capture_source.provenance(config) + "-recording.receipts.v1", "receipts": [],
               "truncated": False, "unknown": False}
-    if "frozen_selection" not in config and not enabled(config):
-        return result
     if not isinstance(session_ids, (list, tuple)) or len(session_ids) > MAX_LEDGERS:
         result.update(truncated=True, unknown=True)
         return result
     diagnostics = []
     diagnostics_omitted = False
     for session in dict.fromkeys(session_ids):
-        ok, value = _transaction(config, session, lambda d: (
-            {"receipts": d["receipts"] + [_partial_receipt(j) for j in d["jobs"]
-                 if j.get("phase") == "unresolved" and j.get("maintenance")],
-             "omissions": d.get("receipt_omissions", 0),
-             "pending": bool(d["jobs"]),
-             "diagnostics": [{"session_id": session, "source_key": j.get("key"),
-                 "phase": "unresolved", "reason": j.get("reason"),
-                 "ledger_usage_unknown": d.get("usage_unknown") is not False,
-                 **({"assessment_diagnostic": j["assessment_diagnostic"]}
-                    if "assessment_diagnostic" in j else {}),
-                 **{key:j[key] for key in ("context_diagnostic", "context_diagnostic_omitted") if key in j}}
-                 for j in d["jobs"] if j.get("phase") == "unresolved"]}, False))
-        if not ok or value is None:
+        try:
+            with inspect_session(config, session) as store:
+                data = store.load_recording()
+                if data is None:
+                    raise FileNotFoundError("recording state is absent")
+                counts = store.recording_counts()
+                page = store.recording_unsettled(limit=max(1, MAX_UNRESOLVED_DIAGNOSTICS - len(diagnostics)))
+                unsettled = page["jobs"]
+                diagnostics_omitted |= counts["unsettled"] > len(unsettled) or counts["unsupported"] > 0
+                value = {"receipts": store.recording_receipts(limit=MAX_RECEIPTS)
+                            + [_partial_receipt(j) for j in unsettled if j.get("maintenance")],
+                         "omissions": data.get("receipt_omissions", 0),
+                         "pending": bool(sum(counts.values())),
+                         "diagnostics": [{"session_id": session, "source_key": j.get("key"),
+                             "phase": "unresolved", "reason": j.get("reason"),
+                             "ledger_usage_unknown": data.get("usage_unknown") is not False,
+                             **({"assessment_diagnostic": j["assessment_diagnostic"]}
+                                if "assessment_diagnostic" in j else {}),
+                             **{key:j[key] for key in ("context_diagnostic", "context_diagnostic_omitted") if key in j}}
+                             for j in unsettled]}
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
             result["unknown"] = True
             continue
         result["unknown"] |= value["pending"]

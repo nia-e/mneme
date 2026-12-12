@@ -1,0 +1,43 @@
+{
+  "files": {
+    "claude-reader-v1.json": {
+      "host": "claude_code",
+      "prompt_sha256": "20266a681d543fcf67c60f9920ba8d1e391a3dfd67ee9e374e21e775b51a100a",
+      "schema": "mneme.claude-reader.state.v1",
+      "session": "background-predecessor-claude_code",
+      "sha256": "a4403377b5e1271434a8fc222290be9dc156e727637c15a7968469f3e0e43aa6",
+      "turn": "consumed"
+    },
+    "codex-reader-v2.json": {
+      "host": "codex",
+      "prompt_sha256": "20266a681d543fcf67c60f9920ba8d1e391a3dfd67ee9e374e21e775b51a100a",
+      "schema": "mneme.codex-reader.state.v2",
+      "session": "background-predecessor-codex",
+      "sha256": "9f3c4254160df7842c93a18e820eb45387ff59cec8a7dd0338e06a35ee680f42",
+      "turn": "consumed"
+    }
+  },
+  "generation": "Unmodified prior _new, notice, close_turn and _state with fixed environmental inputs and synthetic telemetry.",
+  "limitations": "Synthetic retained state, not captured live traffic or evidence of actual usage. No migration performed.",
+  "producer_source_sha256": {
+    "capture_source.py": "2a2aa142961f1cac06f2ab55a0e4e37ba80f4293e011cc9c4dc774bad369343e",
+    "host_files.py": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84",
+    "host_platform.py": "c56daa0826dce1fa925f5fdcd07d3f80b6b0e5f3ae441be0c6309793f11a0efc",
+    "host_process.py": "02f529aa3c676f625b0a8d75158426a595994ea22707dc60ae3d861fc90c2688",
+    "librarian_policy.py": "a5251e387f71a160bd77782b777c193e5d2b6bee239891ca442bb24a52982911",
+    "mcp_client.py": "c6b048186cc8add83ee8d83f6635e60339f3e322c0f33a637da3a9191497c654",
+    "profile.py": "4e0b7c31454f764c43e495d8a633b9fd791de086d3b7148adf47bb4b3e84b2d4",
+    "reader_contract.py": "4c19c6ce3a95a42635429e8bdec990add0bc7ae1748981e6c14834f2ae50d154",
+    "reader_worker.py": "a532a9cce74f7d9b0144fc223ebfdf6956038f7468c4b0a3d8b09c21e6c7cb09",
+    "recording_jobs.py": "7e14818a75322f548637dd34a5c1edae47377cb5a3b641cc356984471661c1fe",
+    "rollout_primitives.py": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319",
+    "service.py": "d52654888a7eb7312ba43211d4d953db36c35934d374b9335ca19c49d9d3a565",
+    "store_registry.py": "615e0d0c65a1ebae380f9620dcc69081306288c7858b4acbd70c96b79b8187e6",
+    "target_policy.py": "8352a7c5bd5190f83d54688f2812a99369ffe412ade3398a51e11ba2f8eb0b50",
+    "touchstone_contract.py": "6a8deda77ea29cd38a3e6c02973c6acaf3961ea0c612cb1ac1aa6f2987ad3a85",
+    "turn_observer.py": "cf864575a8f2c7d5deb623fde2bebddb836215d676764cd451668c940b07131a"
+  },
+  "schema": "mneme.synthetic-predecessor-fixtures.v1",
+  "schema_substitution": false,
+  "source_commit": "6983606a89449c719192f96691acaf4a8b4f01d5"
+}

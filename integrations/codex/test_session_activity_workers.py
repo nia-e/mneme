@@ -9,6 +9,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import background_state
+import hooks
 import host_files
 import reader_worker as reader
 import recording_jobs as jobs
@@ -23,6 +25,19 @@ CARD = {"id": OTHER_DB, "summary": "PRIVATE CARD BODY", "status": "active", "sou
         "fingerprint": "a" * 64, "db_id": DB_ID}
 
 
+def execution_bytes(config, session):
+    """Canonical persisted values, excluding SQLite's physical commit counters."""
+    with background_state.inspect_session(config, session) as store:
+        tables = store.db.execute(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        rows = {}
+        for (name,) in tables:
+            quoted = '"' + name.replace('"', '""') + '"'
+            rows[name] = sorted(store.db.execute("SELECT * FROM " + quoted).fetchall(), key=jobs.encoded)
+        return jobs.encoded(rows)
+
+
 class ReaderActivityTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -30,7 +45,15 @@ class ReaderActivityTests(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
         self.config = {"state_dir": self.root / "state", "service_config": self.root / "service.json",
                        "project_root": self.root, "reader_model": "gpt-6.1-sol", "librarian_effort": "medium"}
-        self.config["service_config"].write_text("{}")
+        self.config["service_config"].write_text(json.dumps({"mode": "connect",
+            "url": "http://127.0.0.1:18766/", "database_name": "project",
+            "database_path": str(self.root / "synthetic.db")}))
+        hook = self.root / "hook.json"
+        hook.write_text(json.dumps({"schema": hooks.CONFIG_SCHEMA_V8,
+            **{key: str(self.config[key]) for key in ("state_dir", "service_config", "project_root")},
+            "memory_mode": "async", "recording_mode": "off", "reader_codex": "codex",
+            "reader_model": self.config["reader_model"], "librarian_effort": self.config["librarian_effort"]}))
+        self.config = hooks._config(hook, seed_background=False)
         self.event = {"session_id": "activity-session", "turn_id": "turn-1", "cwd": str(self.root),
                       "prompt": "PRIVATE PROMPT MUST NEVER BE PROJECTED"}
         self.events = []
@@ -63,12 +86,12 @@ class ReaderActivityTests(unittest.TestCase):
         self.assertEqual(self.events[-1][3]["reason"], "non_substantive")
         second = {**self.event, "turn_id": "turn-2"}
         def poison_original(data):
-            ledger = data["_accounting"]
+            ledger = data["_store"]
             packet = reader._packet(data, data["active"])
-            ledger.reserve(packet, "unknown-first", {}, reader.resolve(self.config))
-            ledger.settle("unknown-first", {"provider_attempt": True, "usage": None})
+            self.assertTrue(ledger.reserve(packet, "unknown-first", {}))
+            self.assertTrue(ledger.settle("unknown-first", {"provider_attempt": True, "usage": None}))
             return None, True
-        reader._state(self.config, self.event["session_id"], poison_original)
+        self.assertTrue(reader._state(self.config, self.event["session_id"], poison_original)[0])
         self.assertEqual(reader.notice(self.config, second, True)["outcome"], "queued")
         self.assertEqual(self.events[-1][2], "queued")
         with patch("session_activity.emit", side_effect=RuntimeError("PRIVATE PROVIDER FAILURE")):
@@ -91,17 +114,27 @@ class ReaderActivityTests(unittest.TestCase):
 
     def test_consumption_control_bytes_identical_when_telemetry_fails(self):
         self.ready()
-        path, _ = reader._paths(self.config, self.event["session_id"])
-        before = path.read_bytes()
+        session = self.event["session_id"]
+        with background_state.inspect_session(self.config, session) as store:
+            before = store.load_reader()
+        before_bytes = execution_bytes(self.config, session)
         with patch.object(reader.time, "time", return_value=1000), patch("session_activity.emit", return_value=False):
             disabled = reader.consume(self.config, self.event)
-        disabled_bytes = path.read_bytes()
-        host_files.atomic_write(path, before)
+        disabled_bytes = execution_bytes(self.config, session)
+        self.assertNotEqual(disabled_bytes, before_bytes)
+        # Rewind the disposable control record, never its immutable redirect.
+        with background_state.transaction(self.config, session) as store:
+            current = store.load_reader()
+            current.clear()
+            current.update(before)
+            store.save_reader(current)
+        self.assertEqual(execution_bytes(self.config, session), before_bytes)
         with patch.object(reader.time, "time", return_value=1000):
             enabled = reader.consume(self.config, self.event)
         self.assertEqual(disabled, enabled)
-        self.assertEqual(path.read_bytes(), disabled_bytes)
-        self.assertNotIn(b"activity", disabled_bytes)
+        self.assertEqual(execution_bytes(self.config, session), disabled_bytes)
+        with background_state.inspect_session(self.config, session) as store:
+            self.assertNotIn(b"activity", jobs.encoded(store.load_reader()))
 
     def test_stale_generation_receipt_never_borrows_current_generation(self):
         self.ready()
@@ -193,13 +226,14 @@ class ReaderActivityTests(unittest.TestCase):
 class RecordingActivityTests(unittest.TestCase, RecordingFixture):
     def setUp(self):
         RecordingFixture.__init__(self, self)
+        self.write_hook_config()
         self.events = []
         mocked = patch("session_activity.emit", side_effect=self.observe_activity)
         mocked.start()
         self.addCleanup(mocked.stop)
 
     def observe_activity(self, event, kind, outcome, **projection):
-        lock = jobs._directory(self.config) / ".lock"
+        lock = background_state.paths(self.config, event["session_id"]).lock
         with lock.open("r+b") as stream:
             host_files.lock_file(stream, blocking=False)
             host_files.unlock_file(stream)
@@ -241,11 +275,19 @@ class RecordingActivityTests(unittest.TestCase, RecordingFixture):
     def test_failed_control_write_does_not_emit_receipt_or_change_job(self):
         self.begin()
         before = self.state()
-        with patch.object(jobs, "_write", side_effect=OSError("PRIVATE PATH")):
+        before_bytes = execution_bytes(self.config, SESSION)
+        save_recording = background_state.SessionStore.save_recording
+        def fail_after_write(store, data):
+            save_recording(store, data)
+            raise OSError("PRIVATE PATH")
+        with patch.object(background_state.SessionStore, "save_recording", autospec=True,
+                          side_effect=fail_after_write) as write:
             ok, _ = jobs._update(self.config, SESSION, before["jobs"][0]["key"],
                                 lambda d, j: jobs._finish(d, j, "abstained", "assessment_abstained"))
+        write.assert_called_once()
         self.assertFalse(ok)
         self.assertEqual(self.state(), before)
+        self.assertEqual(execution_bytes(self.config, SESSION), before_bytes)
         self.assertEqual(self.events, [])
 
     def test_diagnostic_exception_never_unsettles_save(self):
@@ -302,7 +344,8 @@ class RecordingActivityTests(unittest.TestCase, RecordingFixture):
         projections = []
         for prior in prior_receipts:
             receipt_file.write_text(json.dumps(prior))
-            data = jobs._ActivityTransaction({"session_id": SESSION})
+            data = background_state.RecordingView({"session_id": SESSION})
+            data.activity = []
             with patch.object(session_activity, "_read", side_effect=AssertionError("no selector lookup")):
                 jobs._capture_admission(data, job, {"coverage": {"memory_delivery": "admitted_retained"}})
             self.assertEqual(len(data.activity), 1)
@@ -331,11 +374,11 @@ class RecordingActivityTests(unittest.TestCase, RecordingFixture):
                 append.assert_not_called()
                 return "functional_result"
             with patch.object(jobs, "_step", side_effect=operation):
-                self.assertEqual(jobs.step(self.config, SESSION, None, None, None), "functional_result")
+                self.assertEqual(jobs.step(self.config, SESSION, None), "functional_result")
             append.assert_called_once()
         with patch.object(session_activity, "defer", side_effect=RuntimeError("logger broken")), \
              patch.object(jobs, "_step", return_value="still_functional"):
-            self.assertEqual(jobs.step(self.config, SESSION, None, None, None), "still_functional")
+            self.assertEqual(jobs.step(self.config, SESSION, None), "still_functional")
 
     def test_activity_attachment_is_byte_identical_at_job_capacity(self):
         self.begin()
@@ -347,16 +390,18 @@ class RecordingActivityTests(unittest.TestCase, RecordingFixture):
             job["padding"] = "x" * room
             return None, True
         self.assertTrue(jobs._transaction(self.config, SESSION, fill)[0])
-        path = jobs._path(self.config, SESSION)
-        before = path.read_bytes()
+        before = self.state()
+        before_bytes = execution_bytes(self.config, SESSION)
         self.assertEqual(jobs.attach_delivery(self.config, packet), {"outcome": "attached"})
-        without = path.read_bytes()
-        host_files.atomic_write(path, before)
+        enabled_bytes = execution_bytes(self.config, SESSION)
+        self.assertNotEqual(enabled_bytes, before_bytes)
+        self.write_state(before)
+        self.assertEqual(execution_bytes(self.config, SESSION), before_bytes)
         with patch("session_activity.emit", return_value=False):
             result = jobs.attach_delivery(self.config, packet)
         self.assertEqual(result, {"outcome": "attached"})
-        self.assertEqual(path.read_bytes(), without)
-        self.assertNotIn(b"activity", without)
+        self.assertEqual(execution_bytes(self.config, SESSION), enabled_bytes)
+        self.assertNotIn(b"activity", self.state_bytes())
         self.assertLessEqual(len(jobs.encoded(self.state()["jobs"][0])), jobs.MAX_JOB_BYTES)
 
     def test_unknown_verified_operation_cannot_claim_save(self):

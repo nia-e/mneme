@@ -88,8 +88,9 @@ never substitutes a later interpreter. An explicit Python path remains lexical.
 For non-native setup, init trusts only its exact generated, enabled project hooks through
 Codex's native config API. Missing APIs leave trust pending rather than bypassing
 review. If trust remains pending, use `/hooks` to review them.
-After setup and trust review, start a **fresh Codex session**—including when init
-trusted the hooks successfully. Project-local hooks also require a trusted
+For a first installation, start a **fresh Codex session** after setup and trust
+review—including when init trusted the hooks successfully. Ordinary helper
+updates do not require a new session or a state reset. Project-local hooks also require a trusted
 project config layer. See the [official OpenAI hook documentation](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks).
 
 ## Save a memory
@@ -277,10 +278,10 @@ selection may acquire bounded discovery metadata; every later native selection
 check, core collector, reader child, checkpoint and reviewed install-plan check
 uses `config select --expected-selection-digest` for offline replay—even when
 the original configuration did not enable discovery. An older CLI that lacks
-this flag refuses; the helpers never retry with fresh selection. Update the
-tooling and start a fresh session after an intentional configuration or
-discovery-receipt change. Do not reset an existing session ledger to bypass its
-selection fence.
+this flag refuses; the helpers never retry with fresh selection. A later native
+foreground hook can obtain a fresh selection and rebind the same session after
+its old worker retires. Background work cannot refresh its own authority. If a
+fresh discovery proof is unavailable, work waits; its history is not reset.
 
 A managed-local service config uses absolute state/store paths and a logical or
 absolute executable selector. Each new owner spawn resolves that selector; a
@@ -466,34 +467,33 @@ receive no automatic context. A missing or failing Codex executable is a backgro
 reader failure, not a reason to stop foreground work. Manual recall remains
 available.
 
-`low`, `medium`, and `high` select per-packet admission thresholds, not relevance
-quotas or guaranteed billing caps:
+`low`, `medium`, and `high` select bounded per-call work, not cumulative spending
+quotas:
 
-| Effort | Attempts | Input tokens | Output tokens |
+| Effort | Selector prompt | Selector answer | Native I/O window |
 | --- | ---: | ---: | ---: |
-| Low | 24 | 125k | 10k |
-| Medium | 48 | 250k | 20k |
-| High | 96 | 500k | 40k |
+| Low | 8 KiB | 2 KiB | 10 seconds |
+| Medium | 12 KiB | 4 KiB | 15 seconds |
+| High | 24 KiB | 8 KiB | 20 seconds |
 
-The final admitted call can overshoot. An accepted user message owns one packet
-shared by routing and reader selection; completed-turn recording owns a separate
-turn-end packet. Retries, worker restarts, configuration changes and compaction do
-not refill either packet. Lifetime usage counters remain aggregate telemetry,
-not admission limits. Missing usage blocks further model admission for its owning
-packet, not later packets; a later eligible packet can use a fresh runtime without
-clearing the earlier uncertainty. There is no automatic provider retry or escalation.
+There is no lifetime, per-message or per-turn token/attempt allowance to exhaust
+or reset. Usage reports are optional telemetry: an otherwise valid answer remains
+usable when its token counts are missing. Unknown recall-context size rotates the
+ephemeral model conversation instead of disabling the worker. Provider calls keep
+their deadline, frame and answer bounds; Claude also retains its per-call output
+ceiling. There is no automatic provider retry or escalation.
 
 Each native read round has a **512 KiB decoded-work ceiling**, shared across its
 selected owners at every effort. It counts both native transport and bridge
 decoding; it is not the model's context window or a target to fill. Prompt sizes,
-native deadlines (10/15/20 seconds) and model token/attempt allowances still follow
-the effort preset. The shared ceiling also applies to recorder and maintenance
+native deadlines and per-call output bounds still follow the effort preset.
+The shared ceiling also applies to recorder and maintenance
 read batches; their per-call limits, cadence and permissions are unchanged.
 
 The reader stops fetching when its retained context packet first fills; it does
 not spend the remaining allowance hunting for smaller cards or additional owners.
 A known byte-budget refusal can still yield the verified prefix to the selector,
-but only after the final owner/configuration check succeeds. Unknown accounting,
+but only after the final owner/configuration check succeeds. Unknown native byte accounting,
 identity changes and failed final checks remain fail-closed. Coverage diagnostics
 distinguish omitted content from owners that were not read. This bounds collection,
 not the selector's reasoning: it still gets one bounded model call afterward.
@@ -511,9 +511,10 @@ Recording does not automatically merge memories, forget nodes or edit core.
 Fresh preparations with automatic recording also enable `tag_stewardship`.
 The existing assessor can propose ordinary topic tags using bounded native
 vocabulary context. Idle work revisits changed and older notes, applying only
-content-guarded tag edits. Paid idle work charges the last eligible turn-end packet
-and the existing device-local owner/day allowance; idle wake-ups never mint an
-allowance. It does not run inference on reads.
+content-guarded tag edits. Idle work uses bounded batches and an owner-wide
+cadence, not a token allowance shared with foreground recall. Missing usage does
+not block later work; an uncertain edit is still never blindly replayed. Ordinary
+reads do not run inference.
 
 Use `--no-tag-stewardship` to leave this off, or `--tag-guide-id ID` to select a
 same-owner guide whose complete canonical summary is at most 2 KiB. A guide body
@@ -536,8 +537,8 @@ design notes only when the evidence supports that connection.
 
 The file must be regular UTF-8, at most 2048 bytes; it and `.mneme` must not be
 symlinks. It steers recording, not recall or the task agent. It is not read for
-misc/workshop scope or when recording is off. Reload configuration and start a
-fresh session after changes.
+misc/workshop scope or when recording is off. Reload configuration after changes;
+prepared work using the old guidance is revalidated rather than silently retargeted.
 
 ### Lazy advisory curation
 
@@ -794,16 +795,17 @@ This deliberately trusts updated installed code. It does not bypass trust for
 other hooks or silently approve new native definitions. Adding an event or changing
 the recipe still needs review. Native v13 hooks now refresh a session's checked
 selection at the next foreground boundary after configuration/discovery changes,
-once its previous worker has finished. The workspace and hook-config pathname
-must remain the same. A busy worker causes a bounded defer-and-retry, not a kill
-or a second worker. Existing direct/legacy registry hooks retain their prior
-fresh-session requirement. `programs.mneme.enable` still installs no hooks.
+once its previous worker has finished. The workspace must remain the same;
+the adapter pathname is a locator, not session identity. A busy worker causes a bounded defer-and-retry, not a kill
+or a second worker. Existing direct/legacy registry hooks still need a fresh
+session for an actual selection change, not for moving the same adapter or
+reformatting its configuration. `programs.mneme.enable` still installs no hooks.
 
-Selection refresh changes only the checkpoint binding. It does not clear old
-turns, reset accounting or unknown usage, or rewrite frozen recording jobs to a
-new destination. The reader's existing config-pin fence discards stale optional
-delivery state while retaining paid-call identities and usage; the recorder
-settles interrupted intents conservatively and defers obsolete jobs. Failed
+Selection refresh does not clear old turns, source cursors, operation identities
+or history. Durable jobs bind the relevant owner and policy, not raw configuration
+bytes or executable editions. A current exact native selection is still required
+to execute an effect. A changed destination or permission fences affected work;
+unrelated configuration changes do not rewrite its original evidence. Failed
 revalidation leaves the prior binding intact. A delayed old actor cannot restore
 an old discovery selection: native replay checks the current boundary-key receipt.
 
@@ -824,9 +826,9 @@ of the exact retained checkpoint bytes. Use the installed matching helper bundle
 not a mixture of versions. The helper takes the main session lock, reader state
 lock and nonblocking worker lease, checks any recorded worker identity, and
 revalidates native selection before changing only the workspace/binding fields.
-It refuses a changed checkpoint, known different workspace, active worker,
-changed hook pathname or malformed state. It does not run lifecycle events,
-start inference, change services, replay work or reset any allowance. Read back
+It refuses a changed checkpoint, known different workspace, active worker
+or malformed state. It does not run lifecycle events,
+start inference, change services, replay work or reset history. Read back
 the binding and compare all retained history/accounting fields before resuming.
 
 The [native fixture](../../docs/evaluation/stable-hooks-20261020/REPORT.md) records
@@ -883,19 +885,46 @@ Ordinary event handling still applies its normal retention and context-reset rul
 afterward. Unknown, malformed or legacy misc state requires inspection; it is not
 silently replaced.
 
-Reader accounting upgrades Codex v2 to v3 and Claude v1 to v2 separately. The exact
-legacy state and aggregate usage are retained, not reset or replayed. Migration
-requires quiescent workers and no outstanding reservation or in-flight work;
-unrecognized or mismatched state is refused. Migration blocks replay of the retained
-active user-message identity; it cannot reconstruct already-pruned legacy packet
-identities. Packet accounting is canonical in a private per-session SQLite ledger
-beside the reader JSON, with the same hashed-session basename and an
-`.accounting.sqlite3` suffix. It retains the exact legacy JSON bytes and their
-SHA-256; reader JSON mirrors aggregate usage for existing diagnostics. Back up
-and retain both together with their matching runtime and configuration. After new
-accounting writes, selecting an old runtime or changing only the JSON schema is
-not a rollback. Store upgrades remain separate offline operations with paired
-database/body backups.
+### Background state and upgrades
+
+Reader and recorder execution share one per-session SQLite store, under the
+historical `reader/SESSION_HASH.accounting.sqlite3` path (inside the capture-host
+namespace for Claude). Its format is `mneme.background-session.v1`, independent
+of Mneme releases, helper paths and model settings. It holds source-event replay
+identities, reader control, recording jobs, call claims and finality markers in
+one transaction. Unsupported job records remain preserved and unexecuted;
+unresolved writes do not consume the runnable queue. Optional counters and usage
+are not permission to run.
+
+The old reader and recording JSON paths become retirement markers, not a second
+copy of authoritative state. Session activity stays a separate, body-free,
+best-effort history; logging failure does not disable execution. Exact pending or
+unresolved state comes from the execution store, not inference from that history.
+
+Ordinary compatible updates reopen the same format. Additive optional fields are
+preserved; unknown formats are not repaired into empty state. Existing split
+JSON/accounting state needs **explicit one-time adoption**, not an automatic reset.
+Use the installed helper's read-only inspection first:
+
+```sh
+python3 /absolute/runtime/lib/background_adopt.py inspect \
+  --state-dir /absolute/state/root --source-host codex --session SESSION_ID
+```
+
+`plan` prepares a source-bound transition; `apply` requires that exact plan and a
+new receipt directory. Adoption retains exact preimages, source identities,
+history and uncertain write requests. Unprovable old prepared context is identified
+as such rather than treated as newly authorized. Workers must be quiescent; the
+helper does not kill them or change hooks/services. It retires both old JSON
+entrypoints before publishing the new database. Interrupted adoption is inspected
+and recovered explicitly, never blindly replayed. Mutation support currently
+targets Unix; inspection is platform-neutral.
+
+Retain the matching runtime, configuration and state preimages. Selecting an old
+runtime alone is not a rollback after state adoption or subsequent writes. Memory
+database/body migrations are separate and are not performed by this helper.
+The [transition guide](../../docs/background-session-transition.md) describes
+inventory coverage, retained unmapped sessions and cutover prerequisites.
 
 ### Hook input omissions are not owner failures
 

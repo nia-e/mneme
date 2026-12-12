@@ -16,6 +16,7 @@ import capture_source
 import recording_contract as contract
 import recording_jobs as jobs
 import reader_worker as reader
+import background_state
 from rollout_primitives import encoded
 import fixture_source_turn as source_fixture
 
@@ -144,13 +145,21 @@ class SharedLifecycleTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.service = self.root / "service.json"
-        self.service.write_text("{}")
+        self.service.write_text(json.dumps({"mode": "connect", "url": "http://127.0.0.1:18766/",
+            "database_name": "project", "database_path": str(self.root / "synthetic.db")}))
         self.codex = {"state_dir": self.root / "state", "service_config": self.service,
                       "project_root": self.root, "recording_mode": "automatic",
                       "reader_model": "gpt-6.1-sol", "librarian_effort": "medium"}
         self.claude = {**self.codex, "schema": "mneme.claude-hooks.config.v1",
                        "source_host": "claude_code", "assessor": "claude_code",
                        "reader_model": "claude-sonnet-4-6", "recall_mode": "off"}
+
+    def _reader_state(self):
+        with background_state.inspect_session(self.claude, "s") as store:
+            state = store.load_reader()
+            self.assertIsNotNone(state)
+            store.mirror(state)
+            return state
 
     def test_shared_observation_preserves_each_host_contract(self):
         admission, delivery, observed = object(), object(), object()
@@ -177,7 +186,13 @@ class SharedLifecycleTests(unittest.TestCase):
             self.assertTrue(jobs._valid(ledger, "same", config))
             self.assertFalse(jobs._valid(ledger, "same", other))
             self.assertTrue(reader._valid(reader._new(config), config))
-            self.assertFalse(reader._valid(reader._new(config), other))
+            # Reader control has one host-neutral format. The containing
+            # execution store, not a redundant inner schema, binds its host.
+            with background_state.transaction(config, "same", create=True) as store:
+                store.save_reader(reader._new(config))
+            with self.assertRaisesRegex(background_state.StoreError, "background_owner_or_format_changed"):
+                background_state.verify_database(background_state.paths(config, "same").database,
+                                                 capture_source.source_host(other), "same")
         with self.assertRaises(ValueError):
             capture_source.directory({**self.claude, "source_host": "unknown"}, "reader")
         with self.assertRaises(ValueError):
@@ -186,7 +201,7 @@ class SharedLifecycleTests(unittest.TestCase):
     def test_capture_only_prompt_never_schedules_selector_or_stewardship(self):
         event = {"session_id": "s", "turn_id": "t", "prompt": "a substantive request"}
         self.assertEqual(reader.notice(self.claude, event, True), {"outcome": "skipped"})
-        state = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        state = self._reader_state()
         self.assertIsNone(state["pending"])
         # Even an accidentally retained pending payload cannot reach selector.
         reader._state(self.claude, "s", lambda d: (d.update(pending={"turn": "t"}), True))
@@ -261,7 +276,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
             return None, True
         self.assertTrue(jobs._transaction(self.claude, "s", seed, create=True)[0])
         self.assertTrue(jobs.interrupt_open_turns(self.claude, "s"))
-        value = jobs._load(jobs._path(self.claude, "s"), "s", self.claude)
+        value = jobs.inspect_state(self.claude, "s")
         self.assertEqual([j["key"] for j in value["jobs"]], ["closed"])
         self.assertEqual(value["counts"]["cancelled"], 1)
 
@@ -292,11 +307,14 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
                                           "--session-id", "s", "--selection-cwd", str(self.root)]), 0)
         load.assert_called_once_with(config_path, cwd=self.root)
         serve.assert_called_once_with(prepared, "s")
-        reader.notice(self.claude, {"session_id": "s", "turn_id": "t", "prompt": "work"}, False)
         child = unittest.mock.Mock(pid=12345)
-        with patch("recording_jobs.has_work", return_value=True), patch.object(reader, "_alive", return_value=False), \
+        # Loader selection was checked above. The launcher consumes that
+        # checked mapping; it is not a native-discovery integration fixture.
+        with patch("background_config.current_config", side_effect=lambda config: dict(config)), \
+             patch("recording_jobs.has_work", return_value=True), patch.object(reader, "_alive", return_value=False), \
              patch("host_process.spawn", return_value=child) as spawn, \
              patch("host_process.spawned_identity", return_value={"synthetic": True}):
+            reader.notice(self.claude, {"session_id": "s", "turn_id": "t", "prompt": "work"}, False)
             self.assertEqual(reader.background(self.claude, {"hook_event_name": "Stop", "session_id": "s", "turn_id": "t"}),
                              {"outcome": "launched"})
         argv = spawn.call_args.args[0]
@@ -348,10 +366,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
 
     def _step(self, runtime, **kwargs):
         with self._native_reads():
-            return jobs.step(self.claude, "s", runtime,
-                lambda key: reader._recording_reserve(self.claude, "s", key),
-                lambda key, result: reader._recording_account(self.claude, "s", key, result),
-                reserve_packet=lambda key, packet: reader._recording_reserve(self.claude, "s", key, packet), **kwargs)
+            return jobs.step(self.claude, "s", runtime, **kwargs)
 
     def _proposal_result(self, observed):
         _, context = contract.prepare(observed)
@@ -382,7 +397,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         jobs._transaction(self.claude, "s", lambda d: (d["jobs"][0].update(next_poll=0), True))
 
     def _state(self):
-        return jobs._load(jobs._path(self.claude, "s"), "s", self.claude)
+        return jobs.inspect_state(self.claude, "s")
 
     def test_claude_preflush_stop_then_late_source_uses_shared_reservation(self):
         self._claude_open()
@@ -403,20 +418,53 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         state = self._state()
         self.assertEqual(state["counts"]["abstained"], 1)
         self.assertEqual(state["receipts"][0]["source_host"], "claude_code")
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual((paid["attempts"], paid["input_tokens"], paid["output_tokens"]), (1, 11, 3))
         self.assertIsNone(paid["reservation"])
         self.assertIsNone(paid["pending"])
 
-    def test_claude_config_change_is_unpaid_but_uncertain_provider_stops(self):
+    def test_claude_malformed_service_change_defers_without_provider_attempt(self):
         self._claude_open(); self._claude_close()
         self.service.write_text('{"changed":true}')
         runtime = unittest.mock.Mock()
         self.assertTrue(self._step(runtime))
         runtime.assess.assert_not_called()
         self.assertEqual(self._state()["receipts"][0]["reason"], "config_changed")
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual(paid["attempts"], 0)
+
+    def test_claude_model_and_formatting_changes_preserve_capture_meaning(self):
+        self._claude_open(); self._claude_close()
+        admitted = self._state()["jobs"][0]
+        self.assertIn("job_contract", admitted)
+        self.assertNotIn("config_sha256", admitted)
+        original_pin = jobs._config_digest(self.claude)
+        self.service.write_text(json.dumps(json.loads(self.service.read_text()), indent=4) + "\n")
+        self.claude.update(reader_model="claude-opus-4-6", librarian_effort="high",
+                           reader_claude="another-claude-command")
+        self.assertEqual(jobs._config_digest(self.claude), original_pin)
+        self.assertTrue(jobs._unchanged(self.claude, admitted))
+        runtime = unittest.mock.Mock()
+        runtime.assess.side_effect = lambda observed, _cards, **_kw: self._proposal_result(observed)
+        writes = []
+        def write(config, job, _timeout):
+            self.assertEqual(config["reader_model"], "claude-opus-4-6")
+            writes.append(job)
+            return self._verified_receipt()
+        self.assertTrue(self._step(runtime, native_write=write))
+        runtime.assess.assert_called_once()
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self._state()["receipts"][-1]["outcome"], "verified")
+        self.assertFalse(self._step(runtime, native_write=write))
+        self.assertEqual(len(writes), 1)
+
+    def test_claude_capture_policy_change_still_defers_before_assessment(self):
+        self._claude_open(); self._claude_close()
+        self.claude["tag_stewardship"] = True
+        runtime = unittest.mock.Mock()
+        self.assertTrue(self._step(runtime))
+        runtime.assess.assert_not_called()
+        self.assertEqual(self._state()["receipts"][-1]["reason"], "config_changed")
 
     def test_claude_unknown_usage_preserves_durable_stop(self):
         self._claude_open(); self._claude_close()
@@ -426,7 +474,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         state = self._state()
         self.assertEqual(state["jobs"][0]["phase"], "unresolved")
         self.assertTrue(state["usage_unknown"])
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertTrue(paid["unknown_usage"])
         self.assertEqual(paid["attempts"], 1)
         self.assertFalse(self._step(runtime))
@@ -498,19 +546,19 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         runtime.assess.return_value = {"provider_attempt": False, "usage": None, "reason": "invalid_config"}
         self.assertTrue(self._step(runtime))
         self.assertFalse(self._state()["usage_unknown"])
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertFalse(paid["unknown_usage"])
         self.assertIsNone(paid["reservation"])
         self.assertEqual((paid["input_tokens"], paid["output_tokens"]), (0, 0))
 
     def test_duplicate_or_stale_prompt_cannot_interrupt_current_admission(self):
         self._claude_open()
-        before = jobs._path(self.claude, "s").read_bytes()
+        before = encoded(self._state())
         self.assertEqual(jobs.notice(self.claude, self.event), {"outcome": "replay"})
-        self.assertEqual(jobs._path(self.claude, "s").read_bytes(), before)
+        self.assertEqual(encoded(self._state()), before)
         stale = {**self.event, "turn_id": "old", "prompt": "An older prompt."}
         self.assertEqual(jobs.notice(self.claude, stale), {"outcome": "replay"})
-        self.assertEqual(jobs._path(self.claude, "s").read_bytes(), before)
+        self.assertEqual(encoded(self._state()), before)
         self._append({"type": "user", "uuid": "u0", "sessionId": "s", "parentUuid": None,
                       "message": {"content": self.event["prompt"]}})
         fresh = {**self.event, "turn_id": "new", "prompt": "A genuinely new prompt."}
@@ -518,17 +566,50 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         state = self._state()
         self.assertEqual([j["turn_id"] for j in state["jobs"]], ["new"])
         self.assertEqual(state["counts"]["cancelled"], 1)
-        unchanged = jobs._path(self.claude, "s").read_bytes()
+        unchanged = encoded(self._state())
         self.assertNotEqual(jobs.notice(self.claude, self.event)["outcome"], "admitted")
-        self.assertEqual(jobs._path(self.claude, "s").read_bytes(), unchanged)
+        self.assertEqual(encoded(self._state()), unchanged)
+
+    def test_settled_turn_tombstone_survives_receipt_eviction(self):
+        self._claude_open()
+        original = dict(self.event)
+        runtime = unittest.mock.Mock()
+        runtime.assess.return_value = {"provider_attempt": True,
+            "usage": {"input_tokens": 3, "output_tokens": 1}, "reason": "abstained"}
+        for index in range(jobs.MAX_RECEIPTS + 1):
+            if index:
+                jobs.session_start(self.claude, {"session_id": "s", "source": "resume"})
+                self.event = {**original, "turn_id": f"turn-{index}", "prompt": f"Inspect setting {index}."}
+                self.assertEqual(jobs.notice(self.claude, self.event), {"outcome": "admitted"})
+            self._append({"type": "user", "uuid": f"user-{index}", "sessionId": "s",
+                          "parentUuid": f"answer-{index - 1}" if index else None,
+                          "message": {"content": self.event["prompt"]}})
+            answer = f"Inspection {index} remains a proposal."
+            self._append({"type": "assistant", "uuid": f"answer-{index}", "sessionId": "s",
+                          "parentUuid": f"user-{index}", "message": {"content": answer}})
+            stop = {"hook_event_name": "Stop", "session_id": "s", "prompt_id": self.event["turn_id"],
+                    "transcript_path": str(self.transcript), "stop_hook_active": False,
+                    "last_assistant_message": answer}
+            self.assertTrue(jobs.record_stop(self.claude, "s", self.event["turn_id"], stop))
+            self.assertTrue(jobs.confirm_session_end(self.claude, {**self.event, "hook_event_name": "SessionEnd"}))
+            self.assertTrue(self._step(runtime))
+            self.assertEqual(self._state()["jobs"], [])
+        self.assertNotIn(original["turn_id"], [receipt["turn_id"] for receipt in self._state()["receipts"]])
+        jobs.session_start(self.claude, {"session_id": "s", "source": "resume"})
+        current = {**original, "turn_id": "current", "prompt": "Continue the current task."}
+        self.assertEqual(jobs.notice(self.claude, current), {"outcome": "admitted"})
+        before = self._state()
+        self.assertTrue(jobs.confirm_prompt_boundary(self.claude, original))
+        self.assertEqual(self._state(), before)
+        self.assertEqual(runtime.assess.call_count, jobs.MAX_RECEIPTS + 1)
 
     def test_targeted_stale_stopfailure_cannot_cancel_another_turn(self):
         self._claude_open()
         job = self._state()["jobs"][0]
-        before = jobs._path(self.claude, "s").read_bytes()
+        before = encoded(self._state())
         self.assertFalse(jobs._cancelled(self.claude, "s", job))
         self.assertTrue(jobs.close_turn(self.claude, "s", "stale", cancel=True))
-        self.assertEqual(jobs._path(self.claude, "s").read_bytes(), before)
+        self.assertEqual(encoded(self._state()), before)
         self.assertFalse(jobs._cancelled(self.claude, "s", job))
         self.assertFalse(jobs._cancel_path(self.claude, "s", "stale").exists())
 
@@ -542,7 +623,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         jobs._transaction(self.claude, "s", add_second)
         initial = self._state()["jobs"]
         self.assertTrue(all(not jobs._cancelled(self.claude, "s", job) for job in initial))
-        lock = jobs._directory(self.claude) / ".lock"
+        lock = reader._paths(self.claude, "s")[1]
         with lock.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
             with patch.object(jobs, "LIFECYCLE_LOCK_SECONDS", .01):
@@ -575,9 +656,9 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
                    "transcript_path": str(self.transcript), "stop_hook_active": False,
                    "last_assistant_message": "First response segment."}
         self.assertTrue(jobs.record_stop(self.claude, "s", "t", receipt))
-        before = jobs._path(self.claude, "s").read_bytes()
+        before = encoded(self._state())
         self.assertTrue(jobs.record_stop(self.claude, "s", "t", receipt))
-        self.assertEqual(jobs._path(self.claude, "s").read_bytes(), before)
+        self.assertEqual(encoded(self._state()), before)
         runtime = unittest.mock.Mock()
         self.assertFalse(self._step(runtime))
         runtime.assess.assert_not_called()
@@ -599,7 +680,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         runtime.assess.return_value = {"provider_attempt": True, "usage": {"input_tokens": 9, "output_tokens": 1}, "reason": "abstained"}
         self.assertTrue(self._step(runtime))
         runtime.assess.assert_called_once()
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual(paid["attempts"], 1)
 
     def test_provisional_capture_is_not_ready_background_work(self):
@@ -650,7 +731,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         state = self._state()
         self.assertFalse(state["jobs"])
         self.assertEqual(state["counts"]["verified"], 1)
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual((paid["attempts"], paid["input_tokens"], paid["output_tokens"]), (1, 5, 2))
         self._end_session()
         self.assertFalse(self._step(runtime, native_write=write))
@@ -783,7 +864,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         self.assertTrue(jobs.recover_stopped_turns(self.claude, resume))
         self.assertFalse(self._step(runtime))
         runtime.assess.assert_called_once()
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual(paid["attempts"], 1)
 
     def test_crash_after_assessment_reservation_retains_snapshot_without_reassessment(self):
@@ -842,7 +923,7 @@ print(json.dumps({"old_schema": old["schema"], "old_accepts_old": bool(prior._va
         self.assertFalse(self._step(runtime, native_write=lost_ack))
         self.assertEqual(len(writes), 1)
         runtime.assess.assert_called_once()
-        paid = json.loads(reader._paths(self.claude, "s")[0].read_bytes())
+        paid = self._reader_state()
         self.assertEqual((paid["attempts"], paid["input_tokens"], paid["output_tokens"]), (1, 5, 2))
         self.assertFalse(paid["unknown_usage"])
 

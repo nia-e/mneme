@@ -58,13 +58,14 @@ def validate_static(value):
     return dict(value)
 
 
-def load_config(path, *, cwd, expected_selection_digest=None):
+def load_config(path, *, cwd, expected_selection_digest=None, seed_background=True):
     from store_registry import native_selection_budget
     with native_selection_budget(3):
-        return _load_config(path, cwd=cwd, expected_selection_digest=expected_selection_digest)
+        return _load_config(path, cwd=cwd, expected_selection_digest=expected_selection_digest,
+                            seed_background=seed_background)
 
 
-def _load_config(path, *, cwd, expected_selection_digest):
+def _load_config(path, *, cwd, expected_selection_digest, seed_background=True):
     path = canonical_path(path)
     raw = read_regular(path, MAX_CONFIG)
     if len(raw) > MAX_CONFIG:
@@ -88,7 +89,8 @@ def _load_config(path, *, cwd, expected_selection_digest):
     from registry_runtime import native_capture_selection
     replay = ({"expected_selection_digest": expected_selection_digest}
               if expected_selection_digest is not None else {})
-    config = native_capture_selection(value, path, raw, cwd=cwd, capture_only=True, **replay)
+    config = native_capture_selection(value, path, raw, cwd=cwd, capture_only=True,
+                                      seed_background=False, **replay)
     if native_pin is not None:
         if native_binary_identity(value["native_cli"]) != native_pin:
             raise ValueError("Claude adapter native executable changed during selection")
@@ -98,8 +100,10 @@ def _load_config(path, *, cwd, expected_selection_digest):
                   source_host="claude_code", assessor="claude_code", recall_mode="off", _background_maintenance=False)
     for key in ("state_dir", "transcripts_root"):
         config[key] = Path(config[key])
-    from recording_jobs import _config_digest
-    config["_reader_config_pin"] = _config_digest(config)
+    if seed_background:
+        from background_config import checked_targets
+        from background_policy import fingerprint, recall_contract
+        config["_reader_config_pin"] = fingerprint(recall_contract(config, checked_targets(config)))
     return config
 
 

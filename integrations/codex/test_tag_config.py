@@ -4,9 +4,7 @@ import unittest
 import json
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 import hooks
-import recording_jobs
 import install
 import tag_config
 from install_test_support import InstallFixture
@@ -59,11 +57,18 @@ class TagConfigTests(unittest.TestCase):
 
     def test_hook_config_load_is_read_only_and_does_not_enable_old_config(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             state = root / "absent-state"
             config = root / "hooks.json"
+            service = root / "service.json"
+            database = root / ".mneme" / "codex-memory.db"
+            owner_state = root / "absent-owner-state"
+            service.write_text(json.dumps({"binary": "mneme-mcp", "database_name": "project",
+                "database_path": str(database), "port": 18765, "state_dir": str(owner_state),
+                "working_directory": str(root)}))
+            service_before = service.read_bytes()
             data = {"schema": "mneme.codex-hooks.config.v8", "project_root": str(root),
-                    "state_dir": str(state), "service_config": str(root / "service.json"),
+                    "state_dir": str(state), "service_config": str(service),
                     "memory_mode": "async", "reader_model": "gpt-6.1-sol",
                     "reader_codex": "/fixture/codex", "reader_codex_sha256": "a" * 64,
                     "recording_mode": "automatic", "librarian_effort": "medium"}
@@ -71,20 +76,25 @@ class TagConfigTests(unittest.TestCase):
                            {"tag_stewardship": False, "tag_guide_id": None}):
                 config.write_text(json.dumps({**data, **fields}))
                 before = config.read_bytes()
-                with patch.object(recording_jobs, "load_project_focus", return_value=None), \
-                     patch.object(recording_jobs, "_config_digest", return_value="b" * 64):
-                    loaded = hooks._config(config)
+                loaded = hooks._config(config)
                 self.assertEqual(loaded.get("tag_stewardship", False), fields.get("tag_stewardship", False))
                 self.assertFalse(state.exists())
+                self.assertFalse(database.exists())
+                self.assertFalse(owner_state.exists())
                 self.assertEqual(config.read_bytes(), before)
-                self.assertEqual(set(root.iterdir()), {config})
+                self.assertEqual(service.read_bytes(), service_before)
+                self.assertEqual(set(root.iterdir()), {config, service})
             config.write_text(json.dumps({**data, "recording_mode": "off", "tag_stewardship": True}))
-            with patch.object(recording_jobs, "load_project_focus", return_value=None), \
-                 patch.object(recording_jobs, "_config_digest", return_value="b" * 64):
-                loaded = hooks._config(config)
+            before = config.read_bytes()
+            loaded = hooks._config(config)
             self.assertEqual(loaded["recording_mode"], "off")
             self.assertTrue(loaded["tag_stewardship"])
             self.assertFalse(state.exists())
+            self.assertFalse(database.exists())
+            self.assertFalse(owner_state.exists())
+            self.assertEqual(config.read_bytes(), before)
+            self.assertEqual(service.read_bytes(), service_before)
+            self.assertEqual(set(root.iterdir()), {config, service})
 
     def test_packaging_inventory_and_old_runtime_configs(self):
         for name in ("tag_config.py", "tag_context.py", "stewardship.py", "stewardship_contract.py"):

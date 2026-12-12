@@ -134,7 +134,6 @@ class EpisodeReaderFlowTests(unittest.TestCase):
                             config, event["session_id"], runtime_factory=ReaderRuntime, idle_seconds=10))
                         worker.start()
                         try:
-                            state_path, _ = reader_worker._paths(config, event["session_id"])
                             handoff.wait()
                             self.assertEqual(len(requests), 1)
                             self.assertEqual(notifications, [])
@@ -148,8 +147,7 @@ class EpisodeReaderFlowTests(unittest.TestCase):
                                                  resolve(config).selector_prompt_bytes)
                             self.assertNotEqual(prompts[0]["cards"][0]["fingerprint"],
                                                 prompts[0]["cards"][1]["fingerprint"])
-                            state_path, _ = reader_worker._paths(config, event["session_id"])
-                            state = json.loads(state_path.read_text())
+                            state = reader_worker.background_state.read_reader(config, event['session_id'])
                             self.assertEqual((state["attempts"], state["input_tokens"], state["output_tokens"]),
                                              (1, 120, 15))
                             self.assertFalse(state["unknown_usage"])
@@ -169,7 +167,7 @@ class EpisodeReaderFlowTests(unittest.TestCase):
                             self.assertEqual({key: shown[0][key] for key in wanted_view}, wanted_view)
                             self.assertEqual(shown[0]["summary"], summary)
                             self.assertLessEqual(len(text.encode()), hooks.MAX_CONTEXT_BYTES)
-                            state = json.loads(state_path.read_text())
+                            state = reader_worker.background_state.read_reader(config, event['session_id'])
                             self.assertEqual(state["emitted"], [[wanted["id"], ready[0]["fingerprint"]]])
                         finally:
                             reader_worker.end_session(config, event["session_id"])

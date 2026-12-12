@@ -141,7 +141,8 @@ with runtime(config, root / "scratch") as assessor:
 (root / "reject-flags").touch()
 with runtime(config, root / "scratch-refusal") as assessor:
     answer = assessor.assess(observation, timeout=5)
-    assert answer["reason"] == "usage_unknown" and answer["provider_attempt"], answer
+    assert answer["reason"] == "provider_error" and answer["provider_attempt"], answer
+    assert answer["usage"] is None and answer["proposal"] is None, answer
     assert assessor.process is None and assessor._own_cwd is None
 (root / "reject-flags").unlink()
 # Replacing ordinary tooling is accepted; an explicit legacy hash still binds bytes.

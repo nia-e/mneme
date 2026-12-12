@@ -219,7 +219,8 @@ def _valid_id(value: Any) -> bool:
     return isinstance(value, str) and ID_RE.fullmatch(value) is not None
 
 
-def _config(path: Path, *, workspace_binding=None, cwd=None, expected_selection_digest=None) -> dict[str, Any]:
+def _config(path: Path, *, workspace_binding=None, cwd=None, expected_selection_digest=None,
+            seed_background=True, allow_native_acquisition=True) -> dict[str, Any]:
     try:
         data, parsed_raw = _bounded_json(path, MAX_CONFIG, with_raw=True)
     except OSError as error:
@@ -233,6 +234,9 @@ def _config(path: Path, *, workspace_binding=None, cwd=None, expected_selection_
         raise HookError("invalid hook config schema")
     if expected_selection_digest is not None and data.get("schema") != CONFIG_SCHEMA_V13:
         raise HookError("frozen selection replay requires native hook configuration")
+    if (data.get("schema") == CONFIG_SCHEMA_V13 and expected_selection_digest is None
+            and not allow_native_acquisition):
+        raise HookError("background native selection requires a captured proof")
     if data.get("schema") in (CONFIG_SCHEMA_V12, CONFIG_SCHEMA_V13):
         from registry_runtime import load, load_native
         from store_registry import NativeCommandError
@@ -240,7 +244,8 @@ def _config(path: Path, *, workspace_binding=None, cwd=None, expected_selection_
         try:
             replay = ({"expected_selection_digest": expected_selection_digest}
                       if expected_selection_digest is not None else {})
-            return load(data, path, parsed_raw, workspace_binding=workspace_binding, cwd=cwd, **replay)
+            return load(data, path, parsed_raw, workspace_binding=workspace_binding, cwd=cwd,
+                        seed_background=seed_background, **replay)
         except NativeCommandError as error:
             raise HookError(f"Memory command failed: {str(error)[:768]}") from error
         except (ValueError, OSError, TypeError, KeyError) as error:
@@ -382,18 +387,21 @@ def _config(path: Path, *, workspace_binding=None, cwd=None, expected_selection_
                 global_preferences_policy(data)
             except (ValueError, OSError, TypeError) as error:
                 raise HookError(str(error)) from error
-        from recording_jobs import _config_digest, read_regular, load_project_focus
+        from recording_jobs import read_regular, load_project_focus
         try:
             data["_project_focus"] = load_project_focus(data)
         except ValueError as error:
             raise ProjectFocusError(str(error)) from error
         try:
-            pin = _config_digest(data)
+            if seed_background:
+                from background_config import recall_pin
+                pin = recall_pin(data)
             if load_project_focus(data) != data["_project_focus"]:
                 raise HookError("project capture policy changed during load; reload before work")
             if read_regular(data["_config_path"], MAX_CONFIG) != parsed_raw:
                 raise HookError("async hook configuration changed during load; reload before work")
-            data["_reader_config_pin"] = pin
+            if seed_background:
+                data["_reader_config_pin"] = pin
         except (OSError, ValueError, TypeError) as error:
             raise HookError("async configuration snapshot unavailable or changed; reload before work") from error
     return data

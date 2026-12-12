@@ -11,7 +11,7 @@ import tomllib
 from unittest.mock import patch
 
 import install
-from install_test_support import InstallFixture, PYTHON_PATH_ARGV_V40
+from install_test_support import InstallFixture, PYTHON_PATH_ARGV_V40, retained_v38_plan
 
 
 class InstallTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class InstallTests(unittest.TestCase):
     def test_fresh_native_launch_choices_are_dynamic_but_old_receipts_remain_exact(self):
         current = self.async_plan()
         self.assertEqual(install.runtime_configs(current)[0]['binary'], 'mneme-mcp')
-        old = {**current, 'config_revision': 38, 'python': sys.executable}
+        old = retained_v38_plan({**current, 'config_revision': 38, 'python': sys.executable})
         old['plan_sha256'] = install.plan_hash(old)
         install.validate_plan(old)
         self.assertEqual(install.runtime_configs(old)[0]['binary'], str(self.prefix / 'bin/mneme-mcp'))
@@ -168,16 +168,18 @@ class InstallTests(unittest.TestCase):
         shared = ("assessment.py", "capture_source.py", "claude_observer.py", "claude_runtime.py",
                   "claude_config.py", "claude_hooks.py")
         self.assertEqual(install.PROGRAMS[39:45], shared)
-        self.assertEqual(install.PROGRAMS[45:], ("review_contract.py", "stable_hooks.py", "session_activity.py", "packet_accounting.py"))
+        self.assertEqual(install.PROGRAMS[45:], ("review_contract.py", "stable_hooks.py", "session_activity.py", "background_state.py", "background_policy.py", "background_adopt.py", "background_config.py"))
         self.assertEqual(len(install.PROGRAMS), len(set(install.PROGRAMS)))
         self.assertEqual(install.V30_DESTINATIONS,
                          (*install.V28_DESTINATIONS, *(("lib/" + name, False) for name in shared)))
         self.assertEqual(install.V32_DESTINATIONS, (*install.V30_DESTINATIONS, ("lib/review_contract.py", False)))
         self.assertEqual(install.V34_DESTINATIONS, (*install.V32_DESTINATIONS, ("lib/stable_hooks.py", False)))
         self.assertEqual(install.V36_DESTINATIONS, (*install.V34_DESTINATIONS, ("lib/session_activity.py", False)))
-        self.assertEqual(install.DESTINATIONS, (*install.V36_DESTINATIONS, ("lib/packet_accounting.py", False)))
-        self.assertEqual(install.CONFIG_REVISION, 44)
-        self.assertEqual(install.EXISTING_SERVICE_REVISION, 45)
+        self.assertEqual(install.V38_DESTINATIONS, (*install.V36_DESTINATIONS, ("lib/packet_accounting.py", False)))
+        self.assertEqual(install.DESTINATIONS, (*install.V36_DESTINATIONS,
+            *(("lib/" + name, False) for name in ("background_state.py", "background_policy.py", "background_adopt.py", "background_config.py"))))
+        self.assertEqual(install.CONFIG_REVISION, 46)
+        self.assertEqual(install.EXISTING_SERVICE_REVISION, 47)
 
     def test_genuine_revision30_inventory_and_old_plans_do_not_gain_review_module(self):
         fixture = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -266,22 +268,108 @@ class InstallTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "installation files are incomplete"):
                             install.validate_plan(invalid)
 
-    def test_current_copied_packet_accounting_imports_without_source_tree(self):
+    def test_genuine_revision44_inventory_preserves_every_38_through45_plan(self):
+        fixture = json.loads(Path(__file__).with_name("fixtures").joinpath(
+            "codex-install-inventory-revision44.json").read_text())
+        self.assertEqual(fixture["source_commit"], "be3fd1240eaade609a1e97078d7288fc9df31a78")
+        self.assertEqual((fixture["config_revision"], fixture["existing_service_revision"]), (44, 45))
+        self.assertEqual(install.V38_DESTINATIONS, tuple(tuple(row) for row in fixture["destinations"]))
+        self.assertEqual(fixture["programs"], [name.removeprefix("lib/")
+            for name, executable in install.V38_DESTINATIONS if not executable])
+        self.assertNotIn("packet_accounting.py", install.PROGRAMS)
+        owner, _ = self.existing_owner()
+        for platform in ("posix", "windows"):
+            for revision in range(38, 46):
+                with self.subTest(platform=platform, revision=revision), patch("install.HOST_PLATFORM", platform), \
+                        patch("install.sys.executable", str(self.sources / "python.exe")
+                              if platform == "windows" else sys.executable):
+                    current = self.existing_plan(owner) if revision % 2 else self.plan()
+                    old = retained_v38_plan(current, revision)
+                    if revision < 40:
+                        old["python"] = sys.executable
+                    old["plan_sha256"] = install.plan_hash(old)
+                    install.validate_plan(old)
+                    self.assertEqual(old["files"][-1]["destination"], "lib/packet_accounting.py")
+                    self.assertFalse(any(row["destination"].startswith("lib/background_") for row in old["files"]))
+                    for candidate, wrong_files in ((old, current["files"]), (current, old["files"])):
+                        bad = copy.deepcopy(candidate)
+                        bad["files"] = wrong_files
+                        bad["plan_sha256"] = install.plan_hash(bad)
+                        with self.assertRaisesRegex(ValueError, "installation files are incomplete"):
+                            install.validate_plan(bad)
+
+    def test_background_bundle_missing_helper_refuses_before_publication(self):
+        for name in ("background_state.py", "background_policy.py", "background_adopt.py", "background_config.py"):
+            with self.subTest(helper=name):
+                source = self.sources / name
+                original = source.read_bytes()
+                source.unlink()
+                try:
+                    with self.assertRaises(FileNotFoundError):
+                        self.plan()
+                    self.assertFalse(self.prefix.exists())
+                    self.assertFalse((self.project / ".codex").exists())
+                finally:
+                    source.write_bytes(original)
+
+    def test_current_copied_background_helpers_import_without_source_tree(self):
         plan = install.prepare(self.project, self.prefix, self.sources / "mnemed",
                                self.sources / "mneme-mcp", 18765,
                                program_root=Path(install.__file__).parent)
         install.apply(plan)
-        helper = self.prefix / "lib/packet_accounting.py"
-        row = next(row for row in plan["files"] if row["destination"] == "lib/packet_accounting.py")
-        self.assertEqual(install.digest(helper.read_bytes()), row["sha256"])
+        helpers = ("background_state", "background_policy", "background_adopt", "background_config")
+        for name in helpers:
+            helper = self.prefix / "lib" / (name + ".py")
+            row = next(row for row in plan["files"] if row["destination"] == "lib/" + name + ".py")
+            self.assertEqual(install.digest(helper.read_bytes()), row["sha256"])
+        self.assertFalse((self.prefix / "lib/packet_accounting.py").exists())
         result = subprocess.run([sys.executable, "-E", "-S", "-B", "-c",
-            "import pathlib, sys; root = pathlib.Path(sys.argv[1]); sys.path[:] = [str(root), "
-            "*[entry for entry in sys.path if entry and entry != sys.argv[2]]]; "
-            "import packet_accounting, reader_worker; "
-            "assert pathlib.Path(packet_accounting.__file__) == root / 'packet_accounting.py'; "
-            "assert pathlib.Path(reader_worker.__file__) == root / 'reader_worker.py'",
-            str(helper.parent), str(Path(install.__file__).parent)],
+            "import importlib, pathlib, sys; root = pathlib.Path(sys.argv[1]); "
+            "sys.path[:] = [str(root), *[entry for entry in sys.path if entry and entry != sys.argv[2]]]; "
+            "modules = [importlib.import_module(name) for name in sys.argv[3:]]; "
+            "assert all(pathlib.Path(module.__file__).parent == root for module in modules)",
+            str(self.prefix / "lib"), str(Path(install.__file__).parent),
+            *helpers, "reader_worker", "recording_jobs"],
             cwd=self.base, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.project / ".mneme").exists())
+
+    def test_copied_session_store_commits_without_usage_and_reads_without_mutation(self):
+        plan = install.prepare(self.project, self.prefix, self.sources / "mnemed",
+                               self.sources / "mneme-mcp", 18765,
+                               program_root=Path(install.__file__).parent)
+        install.apply(plan)
+        script = """
+import hashlib, pathlib, sys
+root, state_root = map(pathlib.Path, sys.argv[1:3])
+sys.path[:] = [str(root), *[entry for entry in sys.path if entry and entry != sys.argv[3]]]
+import background_state as state
+assert pathlib.Path(state.__file__) == root / 'background_state.py'
+config = {'state_dir': str(state_root)}
+with state.transaction(config, 'installed-fixture', create=True) as store:
+    store.save_reader({'active': None, 'future_optional': {'preserved': True}})
+    event, fresh = store.bind('user_message', 'turn-1', 'a' * 64)
+    assert fresh and store.reserve(event, 'call-1', {}, stage='selector')
+    assert store.settle('call-1', {'provider_attempt': True, 'usage': None})
+    assert store.allowed(event)
+    later, fresh = store.bind('user_message', 'turn-2', 'b' * 64)
+    assert fresh and store.allowed(later)
+def image():
+    return {str(path.relative_to(state_root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in state_root.rglob('*') if path.is_file()}
+before = image()
+reader = state.read_reader(config, 'installed-fixture')
+assert reader['unknown_usage'] is True
+assert reader['future_optional'] == {'preserved': True}
+with state.inspect_session(config, 'installed-fixture') as store:
+    assert store.lookup('user_message', 'turn-1', 'a' * 64) == event
+    assert store.allowed(later)
+assert image() == before
+assert not (root / 'packet_accounting.py').exists()
+"""
+        result = subprocess.run([sys.executable, "-E", "-S", "-B", "-c", script,
+            str(self.prefix / "lib"), str(self.base / "background-state"), str(Path(install.__file__).parent)],
+            cwd=self.base, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.project / ".mneme").exists())
 
@@ -382,6 +470,7 @@ class InstallTests(unittest.TestCase):
             with self.subTest(revision=revision):
                 prefix = self.prefix.with_name(f'runtime-{revision}')
                 plan.update(config_revision=revision, prefix=str(prefix), python='python3')
+                plan = retained_v38_plan(plan)
                 plan['plan_sha256'] = install.plan_hash(plan)
                 if revision % 2:
                     owner.write_bytes(install.json_bytes(plan['existing_service_config']['config']))
@@ -959,7 +1048,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(plan['files'][len(install.V28_DESTINATIONS)-1]['destination'], 'lib/touchstone_handoff.py')
         self.assertEqual(plan['files'][len(install.V32_DESTINATIONS)-1]['destination'], 'lib/review_contract.py')
         self.assertEqual(plan['files'][len(install.V36_DESTINATIONS)-1]['destination'], 'lib/session_activity.py')
-        self.assertEqual(plan['files'][-1]['destination'], 'lib/packet_accounting.py')
+        self.assertEqual(plan['files'][-1]['destination'], 'lib/background_config.py')
         for effort in ('low', 'medium', 'high'):
             altered = copy.deepcopy(plan); altered['librarian_effort'] = effort
             altered['plan_sha256'] = install.plan_hash(altered)
@@ -1185,7 +1274,7 @@ class InstallTests(unittest.TestCase):
                  'misc_binding.py', 'misc_config.py', 'hook_launcher.py', 'tag_config.py',
                  'tag_context.py', 'stewardship.py', 'stewardship_contract.py', 'host_files.py', 'host_process.py', 'host_platform.py',
                  'store_registry.py', 'registry_config.py', 'registry_runtime.py', 'registry_reader.py', 'registry_recording.py', 'core_hook.py', 'guidance.py', 'touchstone_handoff.py',
-                 'assessment.py', 'capture_source.py', 'claude_observer.py', 'claude_runtime.py', 'claude_config.py', 'claude_hooks.py', 'review_contract.py', 'stable_hooks.py', 'session_activity.py', 'packet_accounting.py')
+                 'assessment.py', 'capture_source.py', 'claude_observer.py', 'claude_runtime.py', 'claude_config.py', 'claude_hooks.py', 'review_contract.py', 'stable_hooks.py', 'session_activity.py', 'background_state.py', 'background_policy.py', 'background_adopt.py', 'background_config.py')
         self.assertEqual([row['destination'] for row in plan['files'][-len(names):]],
                          ['lib/' + name for name in names])
         result = install.apply(plan)

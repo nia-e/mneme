@@ -1,8 +1,7 @@
-"""One immutable, explicit host policy for the async librarian's three roles.
+"""Finite per-operation work envelopes for the async librarian's three roles.
 
-These uncalibrated per-packet admission/work presets are not relevance quotas or
-guaranteed provider/backend spending caps. Lifetime usage remains aggregate
-telemetry; paid idle maintenance also retains its separate owner/day allowance.
+Usage is telemetry, not admission policy. No session, packet or day can spend
+these limits: each operation bounds its own input, output, time and native work.
 """
 from dataclasses import dataclass
 from collections.abc import Mapping
@@ -16,13 +15,14 @@ IDLE_SECONDS = 300
 # This is a ceiling, not a target or model context allowance. Native transport
 # and bridge decoding both count; effort still governs prompts, time and tokens.
 NATIVE_READ_BYTES = 512 * 1024
-# selector prompt/answer, background latency seconds/read bytes, packet attempts,
-# packet input/output tokens, ordinary-selector room before optional matcher work.
-# Per-call bounds (including Claude's output-token setting) remain unchanged.
+# Selector prompt/answer bytes, native I/O seconds and provider output tokens.
+# The last field preserves the shipped Claude per-call output ceiling (including
+# provider reasoning), independently of the tighter serialized-answer byte cap.
+# It is not an estimate of usage, a quota shared by jobs, or a billing guarantee.
 _PRESETS = (
-    (8192, 2048, 10.0, NATIVE_READ_BYTES, 24, 125000, 10000, 8192, 2048),
-    (12288, 4096, 15.0, NATIVE_READ_BYTES, 48, 250000, 20000, 16384, 4096),
-    (24576, 8192, 20.0, NATIVE_READ_BYTES, 96, 500000, 40000, 32768, 8192),
+    (8192, 2048, 10.0, 10000),
+    (12288, 4096, 15.0, 20000),
+    (24576, 8192, 20.0, 40000),
 )
 
 @dataclass(frozen=True, slots=True)
@@ -58,12 +58,8 @@ class LibrarianBudget:
     stewardship_prompt_bytes = property(lambda self: self.selector_prompt_bytes)
     stewardship_answer_bytes = property(lambda self: self.selector_answer_bytes)
     native_seconds = property(lambda self: self._value(2))
-    native_read_bytes = property(lambda self: self._value(3))
-    attempts = property(lambda self: self._value(4))
-    input_tokens = property(lambda self: self._value(5))
-    output_tokens = property(lambda self: self._value(6))
-    selector_room_input_tokens = property(lambda self: self._value(7))
-    selector_room_output_tokens = property(lambda self: self._value(8))
+    native_read_bytes = property(lambda self: NATIVE_READ_BYTES)
+    assessment_output_tokens = property(lambda self: self._value(3))
 
     def overlap_window(self, authored_room):
         """Optimistic summary-only capacity under current native API ceilings.

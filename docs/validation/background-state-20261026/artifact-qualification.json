@@ -1,0 +1,402 @@
+{
+  "auth_files_read": false,
+  "bundle_revision": 46,
+  "checkout_head": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "controller_cleanup": {
+    "state": "stopped",
+    "url": "http://127.0.0.1:57001/"
+  },
+  "copied_files": {
+    "bin/mneme-mcp": {
+      "sha256": "c89195a41abfc4f146f1f16cad500e490123195a64abfa4e4ddedc4e938d5237",
+      "source": "/Users/nia/work/mneme/target/diagnostics-20261026/package/runtime/bin/mneme-mcp"
+    },
+    "bin/mnemed": {
+      "sha256": "5e84045d2fb977a524c6969a117a0c4492c4d85d2345d4dcfe20dca94a0926e5",
+      "source": "/Users/nia/work/mneme/target/diagnostics-20261026/package/runtime/bin/mnemed"
+    },
+    "lib/assessment.py": {
+      "sha256": "d6f704f4fbb224264bf7a8022d7f65199759d6e5c9300232e77f568dfe87450e",
+      "source": "/Users/nia/work/mneme/integrations/codex/assessment.py"
+    },
+    "lib/background_adopt.py": {
+      "sha256": "4105a70ad6cff63a12f772719bee34681e2a392003c1a64f4bb4b65c81689596",
+      "source": "/Users/nia/work/mneme/integrations/codex/background_adopt.py"
+    },
+    "lib/background_config.py": {
+      "sha256": "c7d5f6d047447caeef14ed108b6b0a9d0c71339bf0a14672337a74661a421230",
+      "source": "/Users/nia/work/mneme/integrations/codex/background_config.py"
+    },
+    "lib/background_policy.py": {
+      "sha256": "21c58a5f425f83836d47ab3e10ce3c37cdc49184911357e7a264051fff70c93a",
+      "source": "/Users/nia/work/mneme/integrations/codex/background_policy.py"
+    },
+    "lib/background_state.py": {
+      "sha256": "47c61500eb2f6878c928fdc6ce75690c4d1ce07da226ffe1556359d65ec6e76e",
+      "source": "/Users/nia/work/mneme/integrations/codex/background_state.py"
+    },
+    "lib/capture_source.py": {
+      "sha256": "5c3739a3c44f11a37ac96ccc04f83f254232e97d88ca5dd95ee9e7c833f505c4",
+      "source": "/Users/nia/work/mneme/integrations/codex/capture_source.py"
+    },
+    "lib/claude_config.py": {
+      "sha256": "e28ca80f337d6bd60803035a2781e5e99e4a96a521e0486ee437e06bc69dd548",
+      "source": "/Users/nia/work/mneme/integrations/codex/claude_config.py"
+    },
+    "lib/claude_hooks.py": {
+      "sha256": "52f2bba280cd3df2023a76876b926243b159eb214cb0b06e467766582e8f0af4",
+      "source": "/Users/nia/work/mneme/integrations/codex/claude_hooks.py"
+    },
+    "lib/claude_observer.py": {
+      "sha256": "b5fe7d9f5bdebd0d738efd2bc5d24dc80fc2570f3d2ddc65b7c83f2ebc4be00b",
+      "source": "/Users/nia/work/mneme/integrations/codex/claude_observer.py"
+    },
+    "lib/claude_runtime.py": {
+      "sha256": "37391bb73a76b765c521b77621f998627bc01816fd06f813f9ee411db00bd016",
+      "source": "/Users/nia/work/mneme/integrations/codex/claude_runtime.py"
+    },
+    "lib/core_hook.py": {
+      "sha256": "0d36d550cf38efa1ae68d0e9ff25e7f8498a9e7cc36f6f22b1e4fb54de3450f8",
+      "source": "/Users/nia/work/mneme/integrations/codex/core_hook.py"
+    },
+    "lib/guidance.py": {
+      "sha256": "6e455009df790f6f64c3ab901e0f1a2ac384565b201f2cdbf5ee716441a27d08",
+      "source": "/Users/nia/work/mneme/integrations/codex/guidance.py"
+    },
+    "lib/hook_launcher.py": {
+      "sha256": "14d5ac4516cc5e7fd6a6df5dfc710ea79e2c30712869ea2909d14e8d08eb1240",
+      "source": "/Users/nia/work/mneme/integrations/codex/hook_launcher.py"
+    },
+    "lib/hook_recall.py": {
+      "sha256": "79315884dfc5c077b760f9e8dd73b45e0c838b8ec802282e45f7f09237caea5a",
+      "source": "/Users/nia/work/mneme/integrations/codex/hook_recall.py"
+    },
+    "lib/hooks.py": {
+      "sha256": "6afafb80e348bf52f9ee8a4cddce46a10eb69088bab93033e48b4a3091c1f069",
+      "source": "/Users/nia/work/mneme/integrations/codex/hooks.py"
+    },
+    "lib/host_files.py": {
+      "sha256": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84",
+      "source": "/Users/nia/work/mneme/integrations/codex/host_files.py"
+    },
+    "lib/host_platform.py": {
+      "sha256": "fbb79c270aab6faf02583fb90404d0228b41fa60823fd97462934551673a8328",
+      "source": "/Users/nia/work/mneme/integrations/codex/host_platform.py"
+    },
+    "lib/host_process.py": {
+      "sha256": "02f529aa3c676f625b0a8d75158426a595994ea22707dc60ae3d861fc90c2688",
+      "source": "/Users/nia/work/mneme/integrations/codex/host_process.py"
+    },
+    "lib/launcher.py": {
+      "sha256": "8e14566e0c6ae42b31396e35463522ee5caab0af9c7a913a8806faa8692e17f9",
+      "source": "/Users/nia/work/mneme/integrations/codex/launcher.py"
+    },
+    "lib/librarian_policy.py": {
+      "sha256": "877b9ce88afde56bad3cb1a838fd1dc31fa9175719cbc008e9ff0e4d9bb16787",
+      "source": "/Users/nia/work/mneme/integrations/codex/librarian_policy.py"
+    },
+    "lib/library_launcher.py": {
+      "sha256": "0adc22a5ee1f978a7e6403b64f47bbe1f0eb5f1053fe1ac957cae9dd254b2ce0",
+      "source": "/Users/nia/work/mneme/integrations/codex/library_launcher.py"
+    },
+    "lib/mcp_client.py": {
+      "sha256": "97002564b27be38358d6efaf1988e2a15f68393044140770c088cb747d7d901a",
+      "source": "/Users/nia/work/mneme/integrations/codex/mcp_client.py"
+    },
+    "lib/memory.py": {
+      "sha256": "6eb08e3f2e0a307fda1706ad20eeba3356412a857ff233090d3301f8ab7bb3f7",
+      "source": "/Users/nia/work/mneme/integrations/codex/memory.py"
+    },
+    "lib/misc_binding.py": {
+      "sha256": "65d9d309f5a82b427de17e613926cad3a2f1117c18f1b98d847c8721332a041e",
+      "source": "/Users/nia/work/mneme/integrations/codex/misc_binding.py"
+    },
+    "lib/misc_config.py": {
+      "sha256": "a4e067205b8f3993034c00fc49579ce38f712bcd801d76ee56f2be80bde9cef4",
+      "source": "/Users/nia/work/mneme/integrations/codex/misc_config.py"
+    },
+    "lib/profile.py": {
+      "sha256": "4e0b7c31454f764c43e495d8a633b9fd791de086d3b7148adf47bb4b3e84b2d4",
+      "source": "/Users/nia/work/mneme/integrations/codex/profile.py"
+    },
+    "lib/reader_contract.py": {
+      "sha256": "4c19c6ce3a95a42635429e8bdec990add0bc7ae1748981e6c14834f2ae50d154",
+      "source": "/Users/nia/work/mneme/integrations/codex/reader_contract.py"
+    },
+    "lib/reader_runtime.py": {
+      "sha256": "a50ef6a8ed5e3da37d587752a9785a1b223ef98743976f0d1539de4a153349d1",
+      "source": "/Users/nia/work/mneme/integrations/codex/reader_runtime.py"
+    },
+    "lib/reader_worker.py": {
+      "sha256": "f8b9baebe7b88ca0bbf3e8d7d1b27f5c7027dbf596e8e0ed695038754cfb85fe",
+      "source": "/Users/nia/work/mneme/integrations/codex/reader_worker.py"
+    },
+    "lib/recording_contract.py": {
+      "sha256": "1bc2d0314583ebfc684008042801fe3078b545fd23923a2d1ee8e8a2300c48cd",
+      "source": "/Users/nia/work/mneme/integrations/codex/recording_contract.py"
+    },
+    "lib/recording_jobs.py": {
+      "sha256": "0e5024d4ea11718f399801b5128494b88d8294b534b5af54271dfca81ce92366",
+      "source": "/Users/nia/work/mneme/integrations/codex/recording_jobs.py"
+    },
+    "lib/registry_config.py": {
+      "sha256": "73d617d677c2ea47c46cd000be234a2643a17eedc297aff877260a3f2c2f768f",
+      "source": "/Users/nia/work/mneme/integrations/codex/registry_config.py"
+    },
+    "lib/registry_reader.py": {
+      "sha256": "9262c920cb9e3e3fc7e08289485fd043fcdd16b3bc27c4b68fc7f6b462955b1b",
+      "source": "/Users/nia/work/mneme/integrations/codex/registry_reader.py"
+    },
+    "lib/registry_recording.py": {
+      "sha256": "0232abeac3a41d4b7aea8cbab73e8db514529e20157b153cf460320e63443fef",
+      "source": "/Users/nia/work/mneme/integrations/codex/registry_recording.py"
+    },
+    "lib/registry_runtime.py": {
+      "sha256": "cee132f34ec466362671a0ae036764528f68fe6bd3d51e52f3961919574a341e",
+      "source": "/Users/nia/work/mneme/integrations/codex/registry_runtime.py"
+    },
+    "lib/review_contract.py": {
+      "sha256": "72738a74e8664e4cb6434f9b56f093aa91026fa0e7ef12ce1642d8f1b5af1faa",
+      "source": "/Users/nia/work/mneme/integrations/codex/review_contract.py"
+    },
+    "lib/rollout_primitives.py": {
+      "sha256": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319",
+      "source": "/Users/nia/work/mneme/integrations/codex/rollout_primitives.py"
+    },
+    "lib/routing_contract.py": {
+      "sha256": "b104e157c333735e06330dd404f67e099d73fed09f4aee2d3561f11610b4faac",
+      "source": "/Users/nia/work/mneme/integrations/codex/routing_contract.py"
+    },
+    "lib/routing_memory.py": {
+      "sha256": "5cddfac8b3a543310cde16968b55e3fc22c8bedd2631b31cc4b0d5ad6accdedf",
+      "source": "/Users/nia/work/mneme/integrations/codex/routing_memory.py"
+    },
+    "lib/service.py": {
+      "sha256": "0a9f33f8e568a27546f7ac7bcd417d44dcc961d8d9604d02bbbf6a2602eb83af",
+      "source": "/Users/nia/work/mneme/integrations/codex/service.py"
+    },
+    "lib/session_activity.py": {
+      "sha256": "bbc08dbf372ef0c55f5e1d971e81f72c4d6a30b1c30540b57e2aebde8e6bae0a",
+      "source": "/Users/nia/work/mneme/integrations/codex/session_activity.py"
+    },
+    "lib/shadow.py": {
+      "sha256": "e0379cdaeb01551fd5069a6ec0e925a6aeb3ac40f4d1e14dbba957f7621f84b1",
+      "source": "/Users/nia/work/mneme/integrations/codex/shadow.py"
+    },
+    "lib/stable_hooks.py": {
+      "sha256": "832d154a4c930af76de35c6e883bfccb8421e39a4afad179906e2be57f2f79d6",
+      "source": "/Users/nia/work/mneme/integrations/codex/stable_hooks.py"
+    },
+    "lib/stewardship.py": {
+      "sha256": "875cb7f73ac645de10764eb2e053fa432e41a47d8d66905f29dbdaf68c890ca8",
+      "source": "/Users/nia/work/mneme/integrations/codex/stewardship.py"
+    },
+    "lib/stewardship_contract.py": {
+      "sha256": "3b6a950ffd2438c093c34cfff4a45786156bd1810b0660babed61e506ef6b693",
+      "source": "/Users/nia/work/mneme/integrations/codex/stewardship_contract.py"
+    },
+    "lib/store_registry.py": {
+      "sha256": "3fe5dcc199a1886d1873e067df21f29ce3e7d7e2e2bec0873f6823d52e991ffb",
+      "source": "/Users/nia/work/mneme/integrations/codex/store_registry.py"
+    },
+    "lib/tag_config.py": {
+      "sha256": "a9369bea726cd4d0d4da3d0009c3a207f7ab641796c223780f965720794581a3",
+      "source": "/Users/nia/work/mneme/integrations/codex/tag_config.py"
+    },
+    "lib/tag_context.py": {
+      "sha256": "715ca1bfaad637b9c7b2b49a9c7442f84fb470320cf8361e8ef42bc0c363091e",
+      "source": "/Users/nia/work/mneme/integrations/codex/tag_context.py"
+    },
+    "lib/target_policy.py": {
+      "sha256": "15d0dce6ee2416ca630b3b305032cccfda230b07a789a48228fe06c97eca9ff0",
+      "source": "/Users/nia/work/mneme/integrations/codex/target_policy.py"
+    },
+    "lib/touchstone_contract.py": {
+      "sha256": "6a8deda77ea29cd38a3e6c02973c6acaf3961ea0c612cb1ac1aa6f2987ad3a85",
+      "source": "/Users/nia/work/mneme/integrations/codex/touchstone_contract.py"
+    },
+    "lib/touchstone_handoff.py": {
+      "sha256": "edaae23a5e6ebd7a924bfd704edefcec47b6d4e2525b9df0ae20da75585c7e65",
+      "source": "/Users/nia/work/mneme/integrations/codex/touchstone_handoff.py"
+    },
+    "lib/turn_observer.py": {
+      "sha256": "cf864575a8f2c7d5deb623fde2bebddb836215d676764cd451668c940b07131a",
+      "source": "/Users/nia/work/mneme/integrations/codex/turn_observer.py"
+    }
+  },
+  "copied_files_still_match": true,
+  "current_python_source_is_commit": false,
+  "elapsed_seconds": 3.456,
+  "harness_sha256": "ff7615f765bf4c55a12078c04b92cb150c9fe19300005d82e3573f807aeb173e",
+  "limitations": [
+    "Current Python helper snapshot plus prior verified native binaries, not a newly built native release.",
+    "macOS arm64 only; no Windows execution or live migration.",
+    "Reader-ready packet is injected through the private state fixture seam; no real or fake model call.",
+    "Does not establish complete legacy adoption, stale-writer exclusion or all lifecycle race behavior."
+  ],
+  "live_changes": false,
+  "mneme_mcp_help": {
+    "exit_code": 1,
+    "stderr_sha256": "a5d970e9850b2b1e001f29818c8396f7d46626479442a628ade18a007b8e4ae1",
+    "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "supported_help_flag": false
+  },
+  "mnemed_version": "mnemed 0.1.0",
+  "native_binaries": {
+    "mneme-mcp": {
+      "bytes": 61395504,
+      "features": [
+        "cozo",
+        "default",
+        "fastembed",
+        "http"
+      ],
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/runtime/bin/mneme-mcp",
+      "sha256": "c89195a41abfc4f146f1f16cad500e490123195a64abfa4e4ddedc4e938d5237"
+    },
+    "mnemed": {
+      "bytes": 68790736,
+      "features": [
+        "cozo",
+        "default",
+        "fastembed"
+      ],
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/runtime/bin/mnemed",
+      "sha256": "5e84045d2fb977a524c6969a117a0c4492c4d85d2345d4dcfe20dca94a0926e5"
+    }
+  },
+  "native_init": {
+    "db": "/private/tmp/mneme-bg-composite-c3usebd1/project/.mneme/codex-memory.db",
+    "operation_id": "01M5WV6WX72HMY2GF0T8DT7ACZ",
+    "status": "initialized"
+  },
+  "native_receipts": {
+    "build-receipt.json": {
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/build-receipt.json",
+      "sha256": "dc69415dfae0546519b51fa7d0f94efa9d2bf494d643aac1cfcb7adc8fc6cb81"
+    },
+    "canonical-source-verification.json": {
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/canonical-source-verification.json",
+      "sha256": "dce1a20f0a3aa158dedcb807be35cbc293ae8bedbf28b84c268aa143f86febea"
+    },
+    "completion.json": {
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/completion.json",
+      "sha256": "bec766fcda440bca09dbbaf0581e93da60ef47715a1183f7fe39d55726b4d941"
+    },
+    "source-receipt.json": {
+      "path": "/Users/nia/work/mneme/target/diagnostics-20261026/package/source-receipt.json",
+      "sha256": "835100a529b785ec683a0a85c2abe8c60631bad73da85404f2993a569b8ec1e5"
+    }
+  },
+  "native_source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "native_source_diff_empty": true,
+  "new_helpers_present_retired_absent": true,
+  "observed": {
+    "catalog": [
+      "activity",
+      "capture",
+      "concern",
+      "contradict",
+      "contradictions",
+      "core",
+      "database_control",
+      "databases",
+      "decay",
+      "discovery_catalog",
+      "discovery_register",
+      "edit_body",
+      "edit_summary",
+      "episode",
+      "forget",
+      "get",
+      "graph",
+      "ingest",
+      "link",
+      "list",
+      "merge",
+      "merges",
+      "neighbors",
+      "prune",
+      "query",
+      "recall",
+      "recall_context",
+      "reconcile",
+      "reflect",
+      "remote_edges",
+      "retag",
+      "save",
+      "snapshot_create",
+      "status",
+      "supersede",
+      "walk"
+    ],
+    "checks": [
+      "copied HTTP/native client initialize, catalog, status and absent-owner refusal",
+      "copied checked config and SQLite reader handoff reject wrong turn and duplicate emission",
+      "copied SQLite commit retains optional field and unknown usage without blocking later work; diagnostics byte-read-only",
+      "identity-checked service stop and independent native lease reopen"
+    ],
+    "database_id": "01M5WV6WX71RG4G7HBYG6GR8BG",
+    "delivery": {
+      "notice": "queued",
+      "replay": "empty",
+      "right_turn": "emitted",
+      "wrong_turn": "empty"
+    },
+    "initialize": {
+      "capabilities": {
+        "experimental": {
+          "mneme/core-contradiction-summary-v1": {}
+        },
+        "tools": {}
+      },
+      "capabilityProfile": "operator",
+      "instructions": "Mneme memory. Profile: operator. Episodes and dated reports describe state at the time, not necessarily now. An earlier account can be accurate as of then while later records describe a change. Distinguish historical progression from factual correction, and latest recorded state from verified current state. A current episode edition is the latest account, not proof of current reality; occurrence time and recording time differ.",
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {
+        "capabilityProfile": "operator",
+        "name": "mneme-mcp",
+        "version": "0.1.0"
+      }
+    },
+    "lease_reopen": {
+      "active": 0,
+      "archived": 0,
+      "edge_decay_pending": 0,
+      "episode_editions": 0,
+      "episodes": 0,
+      "nodes": 0,
+      "open_contradictions": 0,
+      "open_merge_candidates": 0
+    },
+    "origins": {
+      "background_adopt": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/background_adopt.py",
+      "background_config": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/background_config.py",
+      "background_policy": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/background_policy.py",
+      "background_state": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/background_state.py",
+      "hooks": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/hooks.py",
+      "reader_worker": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/reader_worker.py",
+      "service": "/private/tmp/mneme-bg-composite-c3usebd1/runtime/lib/service.py"
+    },
+    "refusal": "remote MCP tool failed: unknown database \"absent-qualification-owner\" (not in the startup registry)",
+    "service_stopped": true,
+    "state_readonly_file_count": 12,
+    "status": {
+      "active": 0,
+      "archived": 0,
+      "edge_decay_pending": 0,
+      "episode_editions": 0,
+      "episodes": 0,
+      "nodes": 0,
+      "open_contradictions": 0,
+      "open_merge_candidates": 0
+    }
+  },
+  "plan_sha256": "bb858873ae27a8360bee31b7a3b34195d3652fb11b0b69ff8dc43e8b248aa19e",
+  "provider_calls": 0,
+  "qualification_code_sha256": "60b25d90f57bfd018b628660f1baa378f3741c0a4d486409c3393c67d46c5aa2",
+  "schema": "mneme.current-background-composite-qualification.v1",
+  "source_drift_after_copy": [],
+  "status": "passed",
+  "temporary_root_removed": true
+}

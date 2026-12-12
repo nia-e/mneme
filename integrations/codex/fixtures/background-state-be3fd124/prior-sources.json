@@ -1,0 +1,14 @@
+{
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "source_prefix": "integrations/codex",
+  "sha256": {
+    "reader_worker.py": "12988e801b2280f8cdcd7477ff76504b7c2f3460665015e999c5f511e154084f",
+    "recording_jobs.py": "61ace3b5da8de329da266c0e6aa16de68af9887c49c3ff54cf1af79a6f92eb5f",
+    "packet_accounting.py": "93bb7632d9a1312ac39548dd4bf7e3d7c9f461cf2cefbf496fd2a343d9022127",
+    "host_files.py": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84",
+    "rollout_primitives.py": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319",
+    "capture_source.py": "5c3739a3c44f11a37ac96ccc04f83f254232e97d88ca5dd95ee9e7c833f505c4",
+    "librarian_policy.py": "bc83e0b21a9b27ba086d465020a8e235358d051044305b0a4088d357750b4fab",
+    "assessment.py": "6f21323967209e837654465189fb938e310bb21d6fdf15ca375635ecf342554d"
+  }
+}

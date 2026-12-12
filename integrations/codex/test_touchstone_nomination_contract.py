@@ -364,16 +364,14 @@ class TouchstoneNominationContractTests(unittest.TestCase):
             self.assertEqual(requested.call_count, 1)
             self.assertTrue(result["provider_attempt"])
             if missing_usage:
-                self.assertEqual(result["reason"], "usage_unknown")
                 self.assertIsNone(result["usage"])
-                self.assertTrue(runtime._halted)
             else:
                 self.assertEqual(result["usage"]["input_tokens"], 120)
                 self.assertEqual(result["usage"]["output_tokens"], 15)
-                self.assertFalse(runtime._halted)
-                self.assertEqual(result["reason"], "invalid_output" if invalid else "proposed")
-                if not invalid:
-                    self.assertEqual(result["nomination"], self.nomination(context))
+            self.assertFalse(runtime._closed)
+            self.assertEqual(result["reason"], "invalid_output" if invalid else "proposed")
+            if not invalid:
+                self.assertEqual(result["nomination"], self.nomination(context))
             self.assertIsNone(result["proposal"])
             self.assertEqual(result["maintenance"], [])
 

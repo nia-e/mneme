@@ -86,7 +86,6 @@ class ReaderRuntime(AssessmentMixin):
         self._last_input = 0
         self._current_usage = None
         self._closed = False
-        self._halted = False
         self._lock = threading.Lock()
         self._frames = 0
         self._bytes = 0
@@ -340,9 +339,17 @@ class ReaderRuntime(AssessmentMixin):
                 raise TransportError("tool_activity")
             method = message.get("method")
             params = message.get("params")
-            if method in ("item/completed", "thread/tokenUsage/updated", "turn/completed"):
-                # App-server v2 ItemCompleted/ThreadTokenUsageUpdated carry
-                # threadId+turnId; TurnCompleted carries threadId+turn.id.
+            if method == "thread/tokenUsage/updated":
+                # Usage is optional telemetry, never proof that this turn has
+                # completed. Unattributed/foreign telemetry cannot change its
+                # result or replace usage belonging to the current turn.
+                if (isinstance(params, dict)
+                        and (params.get("threadId"), params.get("turnId")) == (thread_id, turn_id)):
+                    usage = params.get("tokenUsage")
+                continue
+            if method in ("item/completed", "turn/completed"):
+                # App-server v2 ItemCompleted carries threadId+turnId;
+                # TurnCompleted carries threadId+turn.id.
                 # A reused process can still deliver notifications from an old
                 # thread. They count toward work bounds, never toward this turn.
                 if not isinstance(params, dict):
@@ -359,9 +366,7 @@ class ReaderRuntime(AssessmentMixin):
                     continue
             if not isinstance(params, dict):
                 continue
-            if method == "thread/tokenUsage/updated" and params.get("turnId") == turn_id:
-                usage = params.get("tokenUsage")
-            elif method == "item/completed":
+            if method == "item/completed":
                 item = params.get("item")
                 if isinstance(item, dict) and item.get("type") == "agentMessage":
                     answer = item.get("text", _NO_ANSWER)
@@ -371,15 +376,20 @@ class ReaderRuntime(AssessmentMixin):
                     if finished.get("status") != "completed":
                         raise TransportError("provider_error")
                     break
-        if not isinstance(usage, dict):
-            raise TransportError("usage_unknown")
-        last = _usage(usage.get("last"))
-        total = _usage(usage.get("total"))
-        if any(total[key] < last[key] for key in USAGE_FIELDS.values()
-               if total[key] is not None and last[key] is not None):
-            raise TransportError("usage_unknown")
+        try:
+            if not isinstance(usage, dict):
+                raise TransportError("usage_unknown")
+            last = _usage(usage.get("last"))
+            total = _usage(usage.get("total"))
+            if any(total[key] < last[key] for key in USAGE_FIELDS.values()
+                   if total[key] is not None and last[key] is not None):
+                raise TransportError("usage_unknown")
+        except TransportError:
+            last = None
         self._turns += 1
-        self._last_input = last["input_tokens"]
+        # Unknown context size requires a fresh conversation before the next
+        # selector call, not discarding this answer or disabling future work.
+        self._last_input = last["input_tokens"] if last is not None else ROTATE_INPUT_TOKENS
         self._current_usage = last
         if answer is _NO_ANSWER:
             raise TransportError("invalid_output", validation_reason="answer_missing")
@@ -412,8 +422,8 @@ class ReaderRuntime(AssessmentMixin):
                    "elapsed_ms": 0.0, "provider_attempt": False}
         with self._lock:
             try:
-                if self._closed or self._halted:
-                    raise TransportError("closed" if self._closed else "usage_unknown")
+                if self._closed:
+                    raise TransportError("closed")
                 if self.budget is None:
                     raise TransportError("invalid_config")
                 prompt, ids_or_reason = prepare(dialogue, cards, concern_rows=concern_rows, budget=self.budget)
@@ -439,8 +449,6 @@ class ReaderRuntime(AssessmentMixin):
                     receipt["provider_attempt"] = True
                 if not preflight:
                     receipt["usage"] = self._current_usage
-                    if receipt["provider_attempt"] and receipt["usage"] is None:
-                        self._halted = True
                 if not preflight:
                     self._stop_process()
             except (OSError, ValueError, TypeError, OverflowError):
@@ -448,8 +456,6 @@ class ReaderRuntime(AssessmentMixin):
                 if self.process is not None:
                     receipt["provider_attempt"] = True
                 receipt["usage"] = self._current_usage
-                if receipt["provider_attempt"] and receipt["usage"] is None:
-                    self._halted = True
                 self._stop_process()
             finally:
                 receipt["elapsed_ms"] = (time.monotonic() - started) * 1000
@@ -484,7 +490,7 @@ class ReaderRuntime(AssessmentMixin):
     def _finish_assessment(self, parked, clean_success):
         if (clean_success and parked is not None and parked[0] is self.process
                 and self.process is not None and self.process.poll() is None
-                and not self._halted and not self._closed):
+                and not self._closed):
             self._thread_id, self._turns, self._last_input = parked[1:]
         else:
             self._thread_id = None

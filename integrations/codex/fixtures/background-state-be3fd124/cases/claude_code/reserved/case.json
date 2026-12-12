@@ -1,0 +1,45 @@
+{
+  "accounting_schema": "mneme.packet-accounting.v1",
+  "aggregate_usage": {
+    "attempts": 2,
+    "cached_input_tokens": null,
+    "input_tokens": 320000,
+    "output_tokens": 25000,
+    "reasoning_output_tokens": null,
+    "unknown_usage": false
+  },
+  "calls": [
+    [
+      "recording:2a4e9d1bd564534f0255d89396bd8735733a42adb412c4539e106fdbd2661b7c",
+      "reserved"
+    ],
+    [
+      "recording:c80983fb6d02617ed27cc1a81625c55a4cd1bb466f29acede9c82a77dcf24c73",
+      "settled"
+    ]
+  ],
+  "case": "reserved",
+  "completed_turns": [
+    "completed"
+  ],
+  "environmental_substitutions": [
+    "virtual source paths and device/inode before lifecycle admission",
+    "fixed clock, boot witness and random tokens",
+    "synthetic service bytes",
+    "actual prior observers over synthetic transcripts",
+    "fake assessment and native SAVE receipts",
+    "activity sink disabled; no owner, provider, enrolled config or user transcript"
+  ],
+  "genuine_predecessor_import": false,
+  "host": "claude_code",
+  "job_phases": {
+    "assessing": "assessing",
+    "runnable": "observing"
+  },
+  "json_mirror_differs": false,
+  "reader_schema": "mneme.claude-reader.state.v2",
+  "recording_schema": "mneme.claude-recording.state.v2",
+  "session": "background-fixture-claude_code-reserved",
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "sqlite_version": "3.53.4"
+}

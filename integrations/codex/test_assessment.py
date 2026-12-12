@@ -15,7 +15,7 @@ from librarian_policy import LibrarianBudget, MODEL, resolve
 class FixtureRuntime(AssessmentMixin):
     def __init__(self, answer='{"proposal":null}'):
         self.budget=LibrarianBudget();self._lock=threading.Lock()
-        self._closed=self._halted=self.attempt=False
+        self._closed=self.attempt=False
         self._current_usage=None
         self.answer=answer;self.requests=[]
     def _begin_assessment(self,_frame):
@@ -96,11 +96,46 @@ class AssessmentTests(unittest.TestCase):
         self.assertEqual(validate.call_args.args,({"ok":True},context))
         self.assertEqual([role for _,role in fixture.requests],["mneme_router","mneme_tag_steward"])
 
+    def test_usage_is_not_required_to_validate_a_completed_assessment(self):
+        fixture = FixtureRuntime()
+        def run(request, *, service_name):
+            fixture.attempt = True
+            fixture.requests.append((request, service_name))
+            return AssessmentResponse('{"ok":true}', None, MODEL)
+        with patch.object(fixture, "_run_assessment", side_effect=run):
+            results = [fixture._fresh_assessment(lambda: ("prepared", {}),
+                instructions=lambda _: "rules", schema=lambda _: {"type": "object"},
+                validator=lambda value, _: value, field="result", service_name="fixture",
+                success=lambda _: "ok", timeout=1, frame_bytes=100, answer_bytes=100)
+                for _ in range(2)]
+        self.assertEqual(len(fixture.requests), 2)
+        for result in results:
+            self.assertEqual(result["reason"], "ok")
+            self.assertEqual(result["result"], {"ok": True})
+            self.assertIsNone(result["usage"])
+            self.assertTrue(result["provider_attempt"])
+
+    def test_missing_usage_does_not_mask_identity_output_or_terminal_refusal(self):
+        for response, reason in (
+                (AssessmentResponse('{"ok":true}', None, "wrong-model"), "model_mismatch"),
+                (AssessmentResponse('not JSON', None, MODEL), "invalid_output"),
+                (AssessmentResponse('{"ok":true}', None, MODEL, "provider_error"), "provider_error")):
+            fixture = FixtureRuntime()
+            with patch.object(fixture, "_run_assessment", return_value=response):
+                result = fixture._fresh_assessment(lambda: ("prepared", {}),
+                    instructions=lambda _: "rules", schema=lambda _: {"type": "object"},
+                    validator=lambda value, _: value, field="result", service_name="fixture",
+                    success=lambda _: "ok", timeout=1, frame_bytes=100, answer_bytes=100)
+            self.assertEqual(result["reason"], reason)
+            self.assertIsNone(result["result"])
+            self.assertIsNone(result["usage"])
+
     def test_explicit_claude_policy_keeps_provider_independent_work_presets(self):
         for effort in ("low","medium","high"):
             codex=resolve({"reader_model":MODEL,"librarian_effort":effort})
             claude=resolve({"assessor":"claude_code","reader_model":"claude-sonnet-4-5-20250929","librarian_effort":effort})
-            for field in ("attempts","input_tokens","output_tokens","native_read_bytes","recording_hint_bytes"):
+            for field in ("assessment_output_tokens","native_read_bytes","recording_hint_bytes",
+                          "selector_prompt_bytes","selector_answer_bytes","native_seconds"):
                 self.assertEqual(getattr(codex,field),getattr(claude,field))
         for model in ("sonnet","opus","claude-sonnet","claude-sonnet-latest",MODEL,None,True):
             with self.subTest(model=model),self.assertRaises(ValueError):

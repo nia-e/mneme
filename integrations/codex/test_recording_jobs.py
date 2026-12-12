@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
 import recording_contract as contract
 import recording_jobs as jobs
+import background_state
 import capture_source
 import fixture_source_turn as source
 from librarian_policy import resolve
@@ -44,7 +45,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 results.append(action())
             except BaseException as error:
                 errors.append(error)
-        with (jobs._directory(self.config) / ".lock").open("r+") as stream:
+        with background_state.paths(self.config, SESSION).lock.open("r+") as stream:
             real_lock(stream, blocking=False)
             with patch.object(host_files, "lock_file", side_effect=observed_lock):
                 worker = threading.Thread(target=run, daemon=True)
@@ -84,18 +85,18 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_notice_refuses_contention_instead_of_queueing_stale_open_turn(self):
         self.startup()
         self.source_start()
-        path = jobs._path(self.config, SESSION)
-        before = path.read_bytes()
-        with (jobs._directory(self.config) / ".lock").open("r+") as stream:
+        before = self.state_bytes()
+        with background_state.paths(self.config, SESSION).lock.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
-            with patch.object(host_files, "lock_file_bounded", side_effect=AssertionError("must not queue admission")):
+            with patch.object(host_files, "lock_file_bounded", wraps=host_files.lock_file_bounded) as lock:
                 self.assertEqual(jobs.notice(self.config, self.event()), {"outcome": "busy_or_capacity"})
-        self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(lock.call_args.kwargs["timeout"], 0)
+        self.assertEqual(self.state_bytes(), before)
         self.source_complete()
         self.assertTrue(jobs.close_turn(self.config, SESSION, "turn-1"))
         self.assertEqual(jobs.notice(self.config, self.event()),
                          {"outcome": "deferred", "reason": "not_current_open_turn"})
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
 
     def test_session_start_waits_for_transient_contention_without_fresh_reset(self):
         self.begin()
@@ -127,9 +128,8 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_close_timeout_is_reported_without_mutation_and_explicit_retry_closes(self):
         self.begin()
         self.source_complete()
-        path = jobs._path(self.config, SESSION)
-        before = path.read_bytes()
-        with (jobs._directory(self.config) / ".lock").open("r+") as stream:
+        before = self.state_bytes()
+        with background_state.paths(self.config, SESSION).lock.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
             started = REAL_MONOTONIC()
             with patch.object(jobs, "LIFECYCLE_LOCK_SECONDS", .03):
@@ -137,26 +137,25 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             elapsed = REAL_MONOTONIC() - started
             self.assertGreaterEqual(elapsed, .02)
             self.assertLess(elapsed, .5)
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
         self.assertFalse(jobs._cancel_path(self.config, SESSION).exists())
         self.assertTrue(jobs.has_work(self.config, SESSION))
         worked, runtime = self.step()
         self.assertFalse(worked)  # Source closure alone still does not authorize work.
         self.assertEqual(runtime.calls, [])
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
         self.assertTrue(jobs.close_turn(self.config, SESSION, "turn-1"))
         self.assertEqual(self.state()["jobs"][0]["phase"], "observing")
 
     def test_duplicate_close_keeps_original_deadlines_and_does_not_rewrite(self):
         self.closed()
-        path = jobs._path(self.config, SESSION)
-        before = path.read_bytes()
+        before = self.state_bytes()
         self.now += 10
         self.monotonic += 10
-        with patch.object(jobs, "_write", wraps=jobs._write) as write:
+        with patch.object(jobs, "_persist", wraps=jobs._persist) as write:
             self.assertTrue(jobs.close_turn(self.config, SESSION, "turn-1"))
         write.assert_not_called()
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
 
     def test_duplicate_old_stop_does_not_close_newly_admitted_turn(self):
         self.closed()
@@ -165,14 +164,15 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         before = self.state()
         self.assertTrue(jobs.close_turn(self.config, SESSION, "turn-1"))
         self.assertEqual(self.state(), before)
-        self.assertEqual(self.state()["jobs"][-1]["phase"], "admitted")
+        later = next(job for job in self.state()["jobs"] if job["turn_id"] == "turn-2")
+        self.assertEqual(later["phase"], "admitted")
 
     def test_close_write_failure_is_reported_without_persisted_mutation(self):
         self.begin()
-        before = jobs._path(self.config, SESSION).read_bytes()
-        with patch.object(jobs, "_write", side_effect=OSError("fixture write refused")):
+        before = self.state_bytes()
+        with patch.object(jobs, "_persist", side_effect=OSError("fixture write refused")):
             self.assertFalse(jobs.close_turn(self.config, SESSION, "turn-1"))
-        self.assertEqual(jobs._path(self.config, SESSION).read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
 
     def test_cancel_wait_writes_one_fence_and_preserves_source_and_accounting(self):
         self.begin()
@@ -212,10 +212,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_sync_session_end_without_stop_detaches_or_retains_final_jobs(self):
         import hooks
         import reader_worker
-        config = {**self.config, "memory_mode": "async", "project_root": self.root.resolve(),
-                  "_config_path": self.root / "hook.json"}
-        config["_config_path"].write_text("{}")
-        self.config = config
+        config = self.write_hook_config(self.root / "hook.json")
         self.begin()
         reader_worker.notice(config, self.event(), False)
         event = {"hook_event_name": "SessionEnd", "cwd": str(self.root), "session_id": SESSION}
@@ -239,7 +236,9 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             spawn.return_value.pid = 12345
             self.assertEqual(hooks.handle_event(event, config), {})
         spawn.assert_called_once()
-        reader_state = json.loads(reader_worker._paths(config, SESSION)[0].read_text())
+        with background_state.inspect_session(config, SESSION) as store:
+            reader_state = store.load_reader()
+            store.mirror(reader_state)
         self.assertTrue(reader_state["ended"])
         self.assertIsNone(reader_state["ready"])
         self.assertEqual(reader_state["attempts"], 0)
@@ -274,8 +273,8 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             with self.subTest(lane=lane):
                 if self.path().exists():
                     self.path().unlink()
-                if jobs._path(self.config, SESSION).exists():
-                    jobs._path(self.config, SESSION).unlink()
+                if self.state_exists():
+                    self.discard_session()
                 if lane == "ordinary":
                     self.closed()
                 else:
@@ -314,7 +313,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                    "proposal_kind": proposal_kind, "payload": payload}
             before = copy.deepcopy(job)
             with patch("service.load_config", return_value=SimpleNamespace(token_env="", url="http://127.0.0.1:12345/")), \
-                    patch("recording_jobs._config_digest", return_value="binding"), \
+                    patch("recording_jobs._legacy_config_digest", return_value="binding"), \
                     patch("mcp_client.McpClient") as factory:
                 client = factory.return_value
                 client.save_verified.return_value = {"id": OTHER_DB, "readback_status": "verified"}
@@ -327,6 +326,24 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 client.close.assert_called_once()
             self.assertEqual(job, before)
 
+    def test_direct_native_save_never_replays_any_existing_disposition(self):
+        for semantic in (False, True):
+            for outcome in (None, {}, {"status": "verified"}, {"status": "unresolved"},
+                            {"status": "omitted"}):
+                with self.subTest(semantic=semantic, outcome=outcome):
+                    job = {"phase": "frozen", "proposal_kind": "lesson", "save_outcome": outcome}
+                    if semantic:
+                        job["job_contract"] = {}  # The disposition guard precedes policy resolution.
+                    before = copy.deepcopy(job)
+                    with patch.object(jobs, "_legacy_effect_target") as target, \
+                            patch("service.load_config") as load, patch("mcp_client.McpClient") as factory:
+                        with self.assertRaisesRegex(ValueError, "native_save_already_disposed"):
+                            jobs._native_write(self.config, job, 2)
+                        target.assert_not_called()
+                        load.assert_not_called()
+                        factory.assert_not_called()
+                    self.assertEqual(job, before)
+
     def test_frozen_possibility_cannot_gain_tags_or_operations_on_replay(self):
         base = {"config_sha256": "binding", "db_id": DB_ID, "proposal_kind": "possibility",
                 "payload": {"summary": "Open question.", "tags": ["possibility"]}}
@@ -336,7 +353,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             job["payload"].update(change)
             with self.subTest(change=change), \
                     patch("service.load_config", return_value=SimpleNamespace(token_env="", url="http://127.0.0.1:12345/")), \
-                    patch("recording_jobs._config_digest", return_value="binding"), \
+                    patch("recording_jobs._legacy_config_digest", return_value="binding"), \
                     patch("mcp_client.McpClient") as factory:
                 with self.assertRaisesRegex(ValueError, "possibility_operation"):
                     jobs._native_write(self.config, job, 2)
@@ -347,7 +364,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         job = {"config_sha256": "binding", "db_id": DB_ID, "proposal_kind": "episode",
                "payload": {"action": "revise", "summary": "Not an append"}}
         with patch("service.load_config", return_value=SimpleNamespace(token_env="", url="http://127.0.0.1:12345/")), \
-                patch("recording_jobs._config_digest", return_value="binding"), \
+                patch("recording_jobs._legacy_config_digest", return_value="binding"), \
                 patch("mcp_client.McpClient") as factory:
             client = factory.return_value
             with self.assertRaisesRegex(ValueError, "requires_episode_append"):
@@ -365,7 +382,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             client.close.assert_called_once()
 
     def interrupt_with_queue_lock(self, turn="turn-1"):
-        with (jobs._directory(self.config) / ".lock").open("r+") as stream:
+        with background_state.paths(self.config, SESSION).lock.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
             started = REAL_MONOTONIC()
             with patch.object(jobs, "LIFECYCLE_LOCK_SECONDS", .03):
@@ -416,7 +433,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertNotIn("delivery", self.state()["receipts"][-1])
         self.assertNotIn("Exact Mneme hook output", jobs.encoded(self.state()).decode())
 
-    def test_delivery_packet_failure_does_not_change_existing_job(self):
+    def test_malformed_service_config_cannot_attach_delivery_or_change_job(self):
         self.begin()
         original = copy.deepcopy(self.state()["jobs"][0])
         packet = self.delivery_packet()
@@ -695,7 +712,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertLessEqual(len(state["receipts"]), jobs.MAX_RECEIPTS)
         self.assertGreater(state["watermark"], 0)
 
-    def test_outstanding_capacity_never_evicts_unresolved_jobs(self):
+    def test_outstanding_capacity_excludes_unresolved_without_evicting_it(self):
         self.startup()
         for index in range(jobs.MAX_JOBS):
             turn = f"turn-{index}"
@@ -703,32 +720,94 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             self.assertEqual(jobs.notice(self.config, self.event(turn))["outcome"], "admitted")
             self.source_complete(turn)
         self.mutate(lambda data: data["jobs"][0].update(phase="unresolved", reason="ambiguous"))
-        retained = self.state()["jobs"]
+        unresolved = self.state()["jobs"][0]
+        self.source_start("replaces-active-slot")
+        self.assertEqual(jobs.notice(self.config, self.event("replaces-active-slot"))["outcome"], "admitted")
+        self.source_complete("replaces-active-slot")
         self.source_start("over-cap")
         self.assertEqual(jobs.notice(self.config, self.event("over-cap"))["outcome"], "capacity")
         state = self.state()
-        self.assertEqual(state["jobs"], retained)
+        self.assertIn(unresolved, state["jobs"])
+        self.assertTrue(state["inspection_coverage"]["jobs_truncated"])
+        with background_state.inspect_session(self.config, SESSION) as store:
+            self.assertEqual(store.recording_counts(),
+                             {"active": jobs.MAX_JOBS, "unsettled": 1, "unsupported": 0})
         self.assertEqual(state["counts"]["capacity"], 1)
 
-    def test_more_than_16_ended_sessions_reclaim_without_resetting_reader_state(self):
+    def test_more_than_active_limit_unresolved_jobs_do_not_block_fresh_work(self):
+        self.startup()
+        keys = []
+        for index in range(jobs.MAX_JOBS + 5):
+            turn = f"unresolved-{index}"
+            self.source_start(turn)
+            self.assertEqual(jobs.notice(self.config, self.event(turn))["outcome"], "admitted")
+            with background_state.inspect_session(self.config, SESSION) as store:
+                keys.append(store.recording_turn(turn)["key"])
+            self.assertTrue(jobs._update(self.config, SESSION, keys[-1],
+                lambda data, current: jobs._finish(data, current, "unresolved", "interrupted_external_intent"))[0])
+            self.source_complete(turn)
+        with background_state.inspect_session(self.config, SESSION) as store:
+            self.assertEqual(store.load_recording()["jobs"], [])
+            self.assertEqual(store.recording_counts()["unsettled"], len(keys))
+            for key in keys:
+                self.assertEqual(store.get_recording_job(key)["phase"], "unresolved")
+        status = jobs.drain_status(self.config, [SESSION])
+        self.assertEqual((status["pending"], status["unresolved"]), (0, len(keys)))
+        exported = jobs.export_receipts(self.config, [SESSION])
+        self.assertTrue(exported["unknown"])
+        self.assertEqual(len(exported["unresolved_diagnostics"]), jobs.MAX_UNRESOLVED_DIAGNOSTICS)
+        self.assertTrue(exported["unresolved_diagnostics_omitted"])
+        self.source_start("fresh-after-unresolved")
+        self.assertEqual(jobs.notice(self.config, self.event("fresh-after-unresolved"))["outcome"], "admitted")
+        with background_state.inspect_session(self.config, SESSION) as store:
+            self.assertEqual(store.recording_counts(),
+                             {"active": 1, "unsettled": len(keys), "unsupported": 0})
+
+    def test_unknown_future_job_is_byte_preserved_and_fences_recorder_mutations(self):
+        self.closed()
+        with background_state.transaction(self.config, SESSION) as store:
+            store.put_recording_job({"key": "future-job", "phase": "future-stage", "opaque": ["retained", 7]},
+                                    payload_version=background_state.PAYLOAD_VERSION + 1)
+        def retained_rows():
+            with background_state.inspect_session(self.config, SESSION) as store:
+                return tuple(store.db.execute("SELECT key,payload_version,phase,payload FROM recording_jobs ORDER BY key"))
+        before = retained_rows()
+        self.assertFalse(jobs.close_turn(self.config, SESSION, ended=True))
+        worked, runtime = self.step()
+        self.assertFalse(worked)
+        self.assertEqual((runtime.calls, self.reservations, self.accounts, self.writes), ([], [], [], []))
+        self.assertEqual(retained_rows(), before)
+        status = jobs.drain_status(self.config, [SESSION])
+        self.assertTrue(status["truncated"])
+        self.assertTrue(status["usage_unknown"])
+        exported = jobs.export_receipts(self.config, [SESSION])
+        self.assertTrue(exported["unknown"])
+        self.assertTrue(exported["unresolved_diagnostics_omitted"])
+        self.assertEqual(retained_rows(), before)
+
+    def test_more_than_16_ended_sessions_keep_unresolved_history_without_resetting_reader_state(self):
         self.config["state_dir"].mkdir(parents=True)
         reader = self.config["state_dir"] / "reader-budget-sentinel.json"
         reader.write_bytes(b'{"attempts":48,"input_tokens":250000}')
-        for index in range(jobs.MAX_LEDGERS + 5):
+        snapshots = {}
+        for index in range(21):
             session = f"ended-{index}"
             self.begin(session=session)
-            jobs.close_turn(self.config, session, cancel=True, ended=True)
-        self.assertLessEqual(len(list(jobs._directory(self.config).glob("*.json"))), jobs.MAX_LEDGERS)
+            self.mutate(lambda data: data["jobs"][0].update(
+                phase="unresolved", reason="interrupted_external_intent"), session)
+            self.assertTrue(jobs.close_turn(self.config, session, ended=True))
+            snapshots[session] = self.state(session)
+        for session, snapshot in snapshots.items():
+            self.assertEqual(self.state(session), snapshot)
+            self.assertEqual(snapshot["jobs"][0]["phase"], "unresolved")
         self.assertEqual(reader.read_bytes(), b'{"attempts":48,"input_tokens":250000}')
 
     def test_retired_resume_bootstraps_existing_bytes_then_allows_later_start(self):
         self.begin()
         self.source_complete()
         jobs.close_turn(self.config, SESSION, cancel=True, ended=True)
-        for index in range(jobs.MAX_LEDGERS):
-            self.startup(f"live-{index}")
-        self.assertFalse(jobs._path(self.config, SESSION).exists())
-        jobs.close_turn(self.config, "live-0", ended=True)
+        self.discard_session()  # Explicit disposable reset, not automatic history eviction.
+        self.assertFalse(self.state_exists())
         self.source_start("resume-baseline")
         self.startup(source_name="resume")
         self.assertEqual(jobs.notice(self.config, self.event("resume-baseline"))["outcome"], "baseline_only")
@@ -797,36 +876,62 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.writes, [])
         self.assertFalse(self.step(runtime)[0])
 
-    def test_shared_budget_refusal_happens_before_model_or_write(self):
+    def test_existing_external_claim_refuses_before_model_or_write(self):
         self.closed()
-        _, runtime = self.step(reserve=lambda key: False)
+        with background_state.transaction(self.config, SESSION) as store:
+            owner, _ = store.bind("user_message", "other-turn", "a" * 64)
+            self.assertTrue(store.reserve(owner, "other-call", {}, stage="selector"))
+        _, runtime = self.step()
         self.assertEqual(runtime.calls, [])
         self.assertEqual(self.accounts, [])
         self.assertEqual(self.writes, [])
         self.assertEqual(self.state()["counts"]["deferred"], 1)
 
-    def test_packet_callback_receives_immutable_job_turn_not_later_active_turn(self):
+    def test_assessment_call_keeps_immutable_job_turn_not_later_active_turn(self):
+        original = self.closed()
+        with background_state.transaction(self.config, SESSION) as store:
+            later, _ = store.bind("user_message", "turn-2", "b" * 64)
+        runtime = FakeRuntime(self)
+        self.assertTrue(jobs.step(self.config, SESSION, runtime, native_write=self.native_write))
+        with background_state.inspect_session(self.config, SESSION) as store:
+            row = store.db.execute("SELECT event,stage,status FROM calls WHERE id=?",
+                                   ("recording:" + original["key"],)).fetchone()
+            event = store.db.execute("SELECT kind,turn,digest FROM events WHERE id=?", (row[0],)).fetchone()
+        self.assertEqual(tuple(event), ("turn_end", "turn-1", original["admission"]["expected_prompt_sha256"]))
+        self.assertNotEqual(row[0], later)
+        self.assertEqual(tuple(row[1:]), ("recording", "settled"))
+        self.assertEqual(len(runtime.calls), 1)
+        self.assertEqual(self.accounts[0][0], original["key"])
+        self.assertFalse(jobs.step(self.config, SESSION, runtime, native_write=self.native_write))
+        self.assertEqual(len(runtime.calls), 1)
+
+    def test_valid_assessment_with_missing_usage_still_writes_once(self):
         original = self.closed()
         runtime = FakeRuntime(self)
-        bindings = []
-        def reserve_packet(key, packet):
-            bindings.append((key, packet))
-            return self.reserve(key)
-        self.assertTrue(jobs.step(self.config, SESSION, runtime,
-            lambda key: self.fail("legacy callback must not select packet identity"), self.account,
-            reserve_packet=reserve_packet, native_write=self.native_write))
-        self.assertEqual(bindings, [(original["key"], {"turn": "turn-1",
-            "request": original["admission"]["expected_prompt_sha256"]})])
-        self.assertEqual(len(runtime.calls), 1)
-        # The original recording receipt/one-shot identity remains unchanged.
-        self.assertEqual(self.accounts[0][0], original["key"])
-        self.assertFalse(jobs.step(self.config, SESSION, runtime, self.reserve, self.account,
-                                  reserve_packet=reserve_packet, native_write=self.native_write))
-        self.assertEqual(len(bindings), 1)
+        assess = runtime.assess
+        def without_usage(*args, **kwargs):
+            result = assess(*args, **kwargs)
+            result["usage"] = None
+            return result
+        runtime.assess = without_usage
+        self.step(runtime)
+        self.assertEqual((len(runtime.calls), len(self.accounts), len(self.writes)), (1, 1, 1))
+        self.assertEqual(self.state()["counts"]["verified"], 1)
+        self.assertEqual(self.state()["jobs"], [])
+        self.assertFalse(self.state()["usage_unknown"])
+        with background_state.inspect_session(self.config, SESSION) as store:
+            view = {}
+            store.mirror(view)
+            self.assertTrue(view["unknown_usage"])
+            event = store.lookup("turn_end", "turn-1", original["admission"]["expected_prompt_sha256"])
+            self.assertTrue(store.allowed(event))
+        self.assertFalse(self.step(runtime)[0])
+        self.assertEqual(len(self.writes), 1)
 
     def test_account_failure_preserves_ambiguity_and_prohibits_native_write(self):
         self.closed()
-        _, runtime = self.step(account=lambda key, result: False)
+        with self.assessment_hooks(before_settle=lambda key, result: False):
+            _, runtime = self.step()
         self.assertEqual(len(runtime.calls), 1)
         state = self.state()
         self.assertEqual(state["jobs"][0]["phase"], "unresolved")
@@ -848,18 +953,24 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_failed_assessment_intent_persistence_prevents_reservation_or_model(self):
         self.closed()
-        original_write = jobs._write
+        original_write = jobs._persist
         def write(path, data):
             if any(job["phase"] == "assessing" for job in data["jobs"]):
                 raise OSError("synthetic fsync failure")
             return original_write(path, data)
-        with patch("recording_jobs._write", side_effect=write):
+        with patch("recording_jobs._persist", side_effect=write):
             _, runtime = self.step()
         self.assertEqual(runtime.calls, [])
         self.assertEqual(self.reservations, [])
         self.assertEqual(self.accounts, [])
         self.assertEqual(self.writes, [])
         self.assertEqual(self.state()["jobs"][0]["phase"], "observing")
+        with background_state.inspect_session(self.config, SESSION) as store:
+            self.assertEqual(store.db.execute("SELECT COUNT(*) FROM calls").fetchone()[0], 0)
+            self.assertEqual(store.db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+            view = {}
+            store.mirror(view)
+            self.assertEqual(view["attempts"], 0)
 
     def test_provider_exception_leaves_unknown_usage_without_retry(self):
         self.closed()
@@ -930,11 +1041,8 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_interrupt_after_reservation_settles_unsent_attempt_without_assessment(self):
         self.closed()
         interrupts = []
-        def reserve(key):
-            granted = self.reserve(key)
-            interrupts.append(self.interrupt_with_queue_lock())
-            return granted
-        _, runtime = self.step(reserve=reserve)
+        with self.assessment_hooks(after_claim=lambda key: interrupts.append(self.interrupt_with_queue_lock())):
+            _, runtime = self.step()
         self.assertEqual(len(interrupts), 1)
         self.assertEqual(len(self.reservations), 1)
         self.assertEqual(runtime.calls, [])
@@ -947,14 +1055,10 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_interrupt_after_reservation_with_failed_release_stays_unresolved(self):
         self.closed()
         interrupts = []
-        def reserve(key):
-            granted = self.reserve(key)
-            interrupts.append(self.interrupt_with_queue_lock())
-            return granted
-        def account(key, result):
-            self.accounts.append((key, result))
-            return False
-        _, runtime = self.step(reserve=reserve, account=account)
+        with self.assessment_hooks(
+                after_claim=lambda key: interrupts.append(self.interrupt_with_queue_lock()),
+                before_settle=lambda key, result: False):
+            _, runtime = self.step()
         self.assertEqual(len(interrupts), 1)
         self.assertEqual(len(self.reservations), 1)
         self.assertEqual(runtime.calls, [])
@@ -1005,7 +1109,8 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             interrupts.append(self.interrupt_with_queue_lock())
             return result
         runtime.assess = interrupted
-        self.step(runtime, account=lambda key, result: False)
+        with self.assessment_hooks(before_settle=lambda key, result: False):
+            self.step(runtime)
         self.assertEqual(len(interrupts), 1)
         self.assertEqual(len(runtime.calls), 1)
         self.assertTrue(self.state()["usage_unknown"])
@@ -1016,7 +1121,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_interrupt_at_frozen_persistence_boundary_prevents_native_send(self):
         self.closed()
-        original_write = jobs._write
+        original_write = jobs._persist
         interrupts = []
         def write(path, data):
             original_write(path, data)
@@ -1024,11 +1129,13 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 # The real _transaction already holds the queue lock here.
                 jobs.close_turn(self.config, SESSION, "turn-1", cancel=True)
                 interrupts.append({"marker": jobs._cancel_marker(self.config, SESSION),
+                                   "pending": json.loads(jobs.encoded(data)),
                                    "state": self.state()})
-        with patch("recording_jobs._write", side_effect=write):
+        with patch("recording_jobs._persist", side_effect=write):
             _, runtime = self.step()
         self.assertEqual(len(interrupts), 1)
-        self.assertEqual(interrupts[0]["state"]["jobs"][0]["phase"], "frozen")
+        self.assertEqual(interrupts[0]["pending"]["jobs"][0]["phase"], "frozen")
+        self.assertEqual(interrupts[0]["state"]["jobs"][0]["phase"], "assessing")
         self.assertRegex(interrupts[0]["marker"]["token"], r"^[0-9a-f]{64}$")
         self.assertEqual(len(runtime.calls), 1)
         self.assertEqual(len(self.accounts), 1)
@@ -1038,18 +1145,20 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_interrupt_after_write_intent_persists_but_before_send_cancels_unsent_write(self):
         self.closed()
-        original_write = jobs._write
+        original_write = jobs._persist
         interrupts = []
         def write(path, data):
             original_write(path, data)
             if not interrupts and any(job["phase"] == "write_intent" for job in data["jobs"]):
                 jobs.close_turn(self.config, SESSION, "turn-1", cancel=True)
                 interrupts.append({"marker": jobs._cancel_marker(self.config, SESSION),
+                                   "pending": json.loads(jobs.encoded(data)),
                                    "state": self.state()})
-        with patch("recording_jobs._write", side_effect=write):
+        with patch("recording_jobs._persist", side_effect=write):
             _, runtime = self.step()
         self.assertEqual(len(interrupts), 1)
-        self.assertEqual(interrupts[0]["state"]["jobs"][0]["phase"], "write_intent")
+        self.assertEqual(interrupts[0]["pending"]["jobs"][0]["phase"], "write_intent")
+        self.assertEqual(interrupts[0]["state"]["jobs"][0]["phase"], "frozen")
         self.assertRegex(interrupts[0]["marker"]["token"], r"^[0-9a-f]{64}$")
         self.assertEqual(len(runtime.calls), 1)
         self.assertEqual(self.writes, [])
@@ -1104,7 +1213,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         original = self.state()["jobs"][0]
         for pin in (None, 42, "invalid", "a" * 64):
             with self.subTest(pin=pin):
-                replacement = dict(original)
+                replacement = background_state.Snapshot(original, loaded=True)
                 if pin is None:
                     replacement.pop("cancel_token")
                 else:
@@ -1157,29 +1266,29 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.state()["jobs"], [])
         self.assertEqual(self.state()["counts"]["cancelled"], 1)
 
-    def test_clean_ledger_retirement_removes_its_cancel_marker(self):
+    def test_later_sessions_do_not_retire_history_or_cancel_marker(self):
         self.begin()
         jobs.close_turn(self.config, SESSION, "turn-1", cancel=True, ended=True)
         marker_path = jobs._cancel_path(self.config, SESSION)
-        self.assertTrue(marker_path.exists())
-        for index in range(jobs.MAX_LEDGERS):
-            self.startup(f"retire-{index}")
-        self.assertFalse(jobs._path(self.config, SESSION).exists())
-        self.assertFalse(marker_path.exists())
+        marker_bytes, history = marker_path.read_bytes(), self.state()
+        for index in range(21):
+            self.startup(f"later-{index}")
+        self.assertEqual(self.state(), history)
+        self.assertEqual(marker_path.read_bytes(), marker_bytes)
 
-    def test_orphan_marker_cleanup_never_removes_active_ledger_marker(self):
+    def test_new_session_never_scans_or_removes_other_session_markers(self):
         self.startup()
         jobs.close_turn(self.config, SESSION, "prior-turn", cancel=True)
         marker_path = jobs._cancel_path(self.config, SESSION)
         marker_bytes = marker_path.read_bytes()
         orphan = jobs._cancel_path(self.config, "orphan")
         orphan.write_bytes(jobs.encoded({"token": "b" * 64, "turn_id": None}))
-        self.assertFalse(jobs._path(self.config, "orphan").exists())
+        self.assertFalse(self.state_exists("orphan"))
         self.startup("new-ledger")
-        self.assertFalse(orphan.exists())
+        self.assertTrue(orphan.exists())
         self.assertEqual(marker_path.read_bytes(), marker_bytes)
 
-    def test_orphan_cleanup_overflow_cannot_infer_unseen_ledger_capacity(self):
+    def test_orphan_marker_clutter_does_not_block_new_session_or_destroy_evidence(self):
         self.startup()
         jobs.close_turn(self.config, SESSION, "prior-turn", cancel=True)
         marker_path = jobs._cancel_path(self.config, SESSION)
@@ -1188,15 +1297,8 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         for path in orphans:
             path.write_bytes(jobs.encoded({"token": "b" * 64, "turn_id": None}))
         self.startup("after-overflow")
-        removed = sum(not path.exists() for path in orphans)
-        self.assertGreater(removed, 0)
-        self.assertLessEqual(removed, 130)
-        self.assertFalse(jobs._path(self.config, "after-overflow").exists())
-        self.assertEqual(marker_path.read_bytes(), marker_bytes)
-        # A later genuine event may finish cleanup; no background polling required.
-        self.startup("after-overflow")
-        self.assertTrue(jobs._path(self.config, "after-overflow").exists())
-        self.assertTrue(all(not path.exists() for path in orphans))
+        self.assertTrue(self.state_exists("after-overflow"))
+        self.assertTrue(all(path.exists() for path in orphans))
         self.assertEqual(marker_path.read_bytes(), marker_bytes)
 
     def test_interrupt_inside_native_call_keeps_verified_receipt_without_retry(self):
@@ -1253,12 +1355,12 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_failed_write_intent_persistence_preserves_frozen_recovery(self):
         self.closed()
-        original_write = jobs._write
+        original_write = jobs._persist
         def write(path, data):
             if any(job["phase"] == "write_intent" for job in data["jobs"]):
                 raise OSError("synthetic fsync failure")
             return original_write(path, data)
-        with patch("recording_jobs._write", side_effect=write):
+        with patch("recording_jobs._persist", side_effect=write):
             _, runtime = self.step()
         self.assertEqual(len(runtime.calls), 1)
         frozen = self.state()["jobs"][0]
@@ -1277,7 +1379,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                         {"db": "project", "db_id": OTHER_DB, "readback_status": "verified"}):
             with self.subTest(receipt=receipt):
                 # Reuse one source with a synthetic pre-write crash fixture.
-                if not jobs._path(self.config, SESSION).exists():
+                if not self.state_exists():
                     self.closed()
                 self.mutate(lambda data: data["jobs"][0].update(
                     phase="frozen", db_id=DB_ID, proposal_kind="lesson", payload={}, citations=[]))
@@ -1335,7 +1437,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 self.assertNotIn("links", self.writes[0][1]["payload"])
                 self.assertEqual(self.state()["receipts"][-1]["association"],
                                  {"target": OTHER_DB, "outcome": "omitted", "reason": disposition})
-                jobs._path(self.config, SESSION).unlink()
+                self.discard_session()
                 self.path().unlink()
                 self.writes.clear(); self.accounts.clear(); self.reservations.clear()
                 self.overlap.reset_mock(return_value=True)
@@ -1403,10 +1505,124 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 self.assertEqual(self.writes, [])
                 self.assertEqual(self.state()["jobs"], [])
                 # New isolated logical ledger/source for this table row.
-                jobs._path(self.config, SESSION).unlink()
+                self.discard_session()
                 self.path().unlink()
 
-    def test_config_drift_defers_before_native_identity_or_provider_work(self):
+    def test_formatting_and_reader_runtime_settings_do_not_invalidate_new_capture(self):
+        self.write_hook_config()
+        original = self.closed()
+        self.assertIn("job_contract", original)
+        self.assertNotIn("config_sha256", original)
+        pin = jobs._config_digest(self.config)
+        service = json.loads(self.service.read_text())
+        self.service.write_text(json.dumps(service, sort_keys=True, indent=2) + "\n")
+        path = self.config["_config_path"]
+        recipe = json.loads(path.read_text())
+        recipe.update(librarian_effort="high", reader_codex="/usr/bin/false")
+        path.write_text(json.dumps(recipe, sort_keys=True, indent=2) + "\n")
+        self.assertEqual(jobs._config_digest(self.config), pin)
+        self.assertTrue(jobs._unchanged(self.config, original))
+        _, runtime = self.step()
+        self.assertEqual((len(runtime.calls), len(self.accounts), len(self.writes)), (1, 1, 1))
+        self.assertEqual(self.writes[0][1]["key"], original["key"])
+        self.assertEqual(self.writes[0][1]["admission"], original["admission"])
+        self.assertEqual(self.state()["counts"]["verified"], 1)
+        self.assertFalse(self.step(runtime)[0])
+        self.assertEqual(len(self.writes), 1)
+
+    def test_disabled_current_recording_policy_retires_retained_job_and_keeps_receipts_inspectable(self):
+        self.write_hook_config()
+        original = self.closed()
+        path = self.config["_config_path"]
+        recipe = json.loads(path.read_text())
+        path.write_text(json.dumps({**recipe, "recording_mode": "off"}))
+        self.config = jobs._checked_config(self.config)
+        self.assertFalse(jobs.enabled(self.config))
+        worked, runtime = self.step()
+        self.assertTrue(worked)
+        self.assertEqual((runtime.calls, self.reservations, self.accounts, self.writes), ([], [], [], []))
+        self.identity.assert_not_called()
+        self.overlap.assert_not_called()
+        state = self.state()
+        self.assertEqual(state["jobs"], [])
+        self.assertEqual(state["counts"]["deferred"], 1)
+        self.assertEqual((state["receipts"][-1]["outcome"], state["receipts"][-1]["reason"]),
+                         ("deferred", "config_changed"))
+        before = self.state_bytes()
+        status = jobs.drain_status(self.config, [SESSION])
+        self.assertEqual((status["pending"], status["counts"]["deferred"]), (0, 1))
+        self.assertEqual(status["ledgers"][0]["session_id"], SESSION)
+        exported = jobs.export_receipts(self.config, [SESSION])
+        self.assertEqual(exported["receipts"][0]["source_key"], original["key"])
+        self.assertEqual(exported["receipts"][0]["reason"], "config_changed")
+        self.assertFalse(exported["unknown"])
+        self.assertEqual(self.state_bytes(), before)
+        self.assertFalse(self.step(runtime)[0])
+
+    def test_ignored_runtime_settings_still_require_a_fully_valid_recipe(self):
+        self.write_hook_config()
+        self.closed()
+        path = self.config["_config_path"]
+        recipe = json.loads(path.read_text())
+        path.write_text(json.dumps({**recipe, "reader_model": "not-an-admitted-model"}))
+        _, runtime = self.step()
+        self.assertEqual((runtime.calls, self.accounts, self.writes), ([], [], []))
+        self.identity.assert_not_called()
+        self.assertEqual(self.state()["counts"]["deferred"], 1)
+
+    def test_unpinned_service_locator_change_before_assessment_defers(self):
+        self.closed()
+        service = json.loads(self.service.read_text())
+        self.service.write_text(json.dumps({**service, "url": "http://127.0.0.1:18767/"}))
+        _, runtime = self.step()
+        self.assertEqual((runtime.calls, self.accounts, self.writes), ([], [], []))
+        self.identity.assert_not_called()
+        self.assertEqual(self.state()["counts"]["deferred"], 1)
+
+    def test_observed_but_unpinned_frozen_owner_does_not_gain_transport_retargeting(self):
+        self.closed()
+        persist = jobs._persist
+        def stop_before_write_intent(store, data):
+            if any(job["phase"] == "write_intent" for job in data["jobs"]):
+                raise OSError("fixture retains known-unsent frozen work")
+            return persist(store, data)
+        with patch.object(jobs, "_persist", side_effect=stop_before_write_intent):
+            _, runtime = self.step()
+        frozen = self.state()["jobs"][0]
+        self.assertEqual(frozen["phase"], "frozen")
+        self.assertEqual(len(runtime.calls), 1)
+        self.assertEqual(self.writes, [])
+        service = json.loads(self.service.read_text())
+        self.service.write_text(json.dumps({**service, "url": "http://127.0.0.1:18767/"}))
+        self.assertFalse(jobs._unchanged(self.config, frozen))
+        self.step(runtime)
+        self.assertEqual((len(runtime.calls), len(self.accounts), len(self.writes)), (1, 1, 0))
+        self.assertEqual(self.state()["counts"]["deferred"], 1)
+        self.assertFalse(self.step(runtime)[0])
+
+    def test_precontract_job_keeps_exact_legacy_proof_instead_of_guessing_semantics(self):
+        self.closed()
+        legacy_pin = jobs._legacy_config_digest(self.config)
+        semantic_pin = jobs._config_digest(self.config)
+        def synthetic_legacy(data):
+            # Disposable old-shape state, not a rewritten retained fixture.
+            data["jobs"][0].pop("job_contract")
+            data["jobs"][0]["config_sha256"] = legacy_pin
+        self.mutate(synthetic_legacy)
+        original = self.state()["jobs"][0]
+        self.assertTrue(jobs._unchanged(self.config, original))
+        service = json.loads(self.service.read_text())
+        self.service.write_text(json.dumps(service, indent=2) + "\n")
+        self.assertEqual(jobs._config_digest(self.config), semantic_pin)
+        self.assertNotEqual(jobs._legacy_config_digest(self.config), legacy_pin)
+        self.assertFalse(jobs._unchanged(self.config, original))
+        self.assertNotIn("job_contract", self.state()["jobs"][0])
+        _, runtime = self.step()
+        self.assertEqual((runtime.calls, self.accounts, self.writes), ([], [], []))
+        self.identity.assert_not_called()
+        self.assertEqual(self.state()["counts"]["deferred"], 1)
+
+    def test_malformed_service_config_defers_before_native_identity_or_provider_work(self):
         self.closed()
         self.service.write_text('{"changed":true}')
         _, runtime = self.step()
@@ -1440,7 +1656,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 _, runtime = self.step()
                 self.assertEqual(runtime.calls, [])
                 self.assertEqual(self.state()["jobs"], [])
-                jobs._path(self.config, SESSION).unlink()
+                self.discard_session()
                 self.path().unlink()
 
     def test_observation_caps_defer_without_native_or_provider_calls(self):
@@ -1558,23 +1774,101 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
                 self.assertEqual(self.state()["receipts"][-1]["reason"], "observation_work_cap")
                 self.assertEqual(self.reservations, [])
                 self.assertEqual(self.writes, [])
-                jobs._path(self.config, SESSION).unlink()
+                self.discard_session()
                 self.path().unlink()
 
-    def test_drain_lock_is_nonblocking_and_surfaces_uncertainty(self):
+    def test_drain_reads_committed_snapshot_without_waiting_for_writer_lock(self):
         self.begin()
-        lock_path = jobs._directory(self.config) / ".lock"
+        lock_path = background_state.paths(self.config, SESSION).lock
         with lock_path.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
             started = REAL_MONOTONIC()
             result = jobs.drain_status(self.config, [SESSION])
             elapsed = REAL_MONOTONIC() - started
         self.assertLess(elapsed, 0.5)
-        self.assertTrue(result["truncated"])
-        self.assertTrue(result["usage_unknown"])
-        result = jobs.drain_status(self.config, [SESSION])
+        self.assertFalse(result["truncated"])
+        self.assertFalse(result["usage_unknown"])
+        self.assertEqual(result, jobs.drain_status(self.config, [SESSION]))
         self.assertEqual(result["pending"], 1)
         self.assertEqual(result["unresolved"], 0)
+
+    def test_drain_marks_malformed_optional_counts_unknown_without_mutating_them(self):
+        self.begin()
+        malformed = {key: 0 for key in jobs.COUNTERS}
+        malformed.update(admitted=7, assessed=True, verified=-1, deferred=1_000_001,
+                         cancelled="unknown", future_counter=9)
+        cases = (("missing", False, None), ("null", True, None),
+                 ("not_mapping", True, ["legacy", "counters"]),
+                 ("partial", True, {"admitted": 7}),
+                 ("malformed_entries", True, malformed))
+        for name, present, counters in cases:
+            with self.subTest(case=name):
+                self.mutate(lambda data: data.update(counts=copy.deepcopy(counters))
+                            if present else data.pop("counts", None))
+                before = self.state_bytes()
+                result = jobs.drain_status(self.config, [SESSION])
+                self.assertEqual(self.state_bytes(), before)
+                self.assertNotIn("counts_evidence", self.state())
+                self.assertNotIn("counts_unknown", self.state())
+                self.assertEqual((result["pending"], result["unresolved"]), (1, 0))
+                self.assertFalse(result["truncated"])
+                self.assertFalse(result["usage_unknown"])
+                # Numeric fallback fields are explicitly partial, never an
+                # assertion that the broken historical counters were zero.
+                self.assertTrue(result["counts_unknown"])
+                self.assertTrue(result["ledgers"][0]["counts_unknown"])
+                self.assertEqual(result["counts"]["admitted"],
+                                 7 if isinstance(counters, dict) else 0)
+                self.assertEqual(result["ledgers"][0]["counts"], result["counts"])
+                self.assertTrue(all(type(value) is int and 0 <= value <= 1_000_000
+                                    for value in result["counts"].values()))
+
+    def test_malformed_optional_counts_do_not_block_lifecycle_assessment_or_save(self):
+        self.begin()
+        original = {"admitted": 7, "assessed": "lost", "verified": True,
+                    "private_legacy_counter": ["retained", 3]}
+        self.mutate(lambda data: data.update(counts=copy.deepcopy(original)))
+        self.source_complete()
+        self.assertTrue(jobs.close_turn(self.config, SESSION, "turn-1"))
+        self.assertEqual(self.state()["jobs"][0]["phase"], "observing")
+        _, runtime = self.step()
+        self.assertEqual((len(runtime.calls), len(self.accounts), len(self.writes)), (1, 1, 1))
+        state = self.state()
+        self.assertEqual(state["jobs"], [])
+        self.assertEqual(state["receipts"][-1]["outcome"], "verified")
+        self.assertEqual(state["counts_evidence"], {"present": True, "value": original})
+        self.assertTrue(state["counts_unknown"])
+        self.assertEqual(state["counts"]["admitted"], 7)
+        self.assertEqual((state["counts"]["assessed"], state["counts"]["verified"]), (1, 1))
+        self.assertFalse(self.step(runtime)[0])
+        self.assertEqual(len(self.writes), 1)
+        self.source_start("later-after-counter-recovery")
+        self.assertEqual(jobs.notice(self.config, self.event("later-after-counter-recovery")),
+                         {"outcome": "admitted"})
+        self.assertEqual(self.state()["counts_evidence"], state["counts_evidence"])
+        self.assertEqual(self.state()["counts"]["admitted"], 8)
+        before = self.state_bytes()
+        result = jobs.drain_status(self.config, [SESSION])
+        self.assertEqual(self.state_bytes(), before)
+        self.assertTrue(result["counts_unknown"])
+        self.assertTrue(result["ledgers"][0]["counts_unknown"])
+        self.assertEqual(result["counts"], self.state()["counts"])
+
+    def test_large_optional_counter_evidence_keeps_bounded_original_digest(self):
+        original = {"admitted": 7, "legacy": "retained counter evidence " * 300}
+        raw = jobs.encoded({"present": True, "value": original})
+        self.assertGreater(len(raw), 4096)
+        data = {"counts": copy.deepcopy(original)}
+        jobs._count(data, "verified")
+        expected = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "omitted": True}
+        self.assertEqual(data["counts_evidence"], expected)
+        self.assertLessEqual(len(jobs.encoded(data["counts_evidence"])), 4096)
+        self.assertTrue(data["counts_unknown"])
+        self.assertEqual((data["counts"]["admitted"], data["counts"]["verified"]), (7, 1))
+        jobs._count(data, "admitted")
+        self.assertEqual(data["counts_evidence"], expected)
+        self.assertTrue(data["counts_unknown"])
+        self.assertEqual(data["counts"]["admitted"], 8)
 
     def test_changed_boot_witness_or_monotonic_expiry_cannot_renew_deadline(self):
         self.closed()
@@ -1584,7 +1878,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(runtime.calls, [])
         self.assertEqual(self.state()["counts"]["deferred"], 1)
         self.assertEqual(self.state()["jobs"], [])
-        jobs._path(self.config, SESSION).unlink()
+        self.discard_session()
         self.path().unlink()
         self.boot = "synthetic-boot-witness"
         self.closed()
@@ -1605,7 +1899,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.state()["counts"]["deferred"], 1)
         self.assertFalse(jobs.has_work(self.config, SESSION))
 
-    def test_config_changed_between_identity_and_overlap_prevents_assessment(self):
+    def test_malformed_service_config_between_identity_and_overlap_prevents_assessment(self):
         self.closed()
         def identity(*args, **kwargs):
             self.service.write_text('{"different_original_configuration":true}')
@@ -1617,13 +1911,13 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.writes, [])
         self.assertEqual(self.state()["counts"]["deferred"], 1)
 
-    def test_hook_config_bytes_changed_during_overlap_prevent_assessment(self):
+    def test_recording_policy_disabled_during_overlap_prevents_assessment(self):
         hook_config = self.root / "synthetic-hook-config.json"
-        hook_config.write_bytes(b'{"recording_mode":"automatic"}')
-        self.config["_config_path"] = hook_config
+        self.write_hook_config(hook_config)
         self.closed()
         def overlap(*args, **kwargs):
-            hook_config.write_bytes(b'{"recording_mode":"off"}')
+            value = json.loads(hook_config.read_text())
+            hook_config.write_text(json.dumps({**value, "recording_mode": "off"}))
             return {"outcome": "empty", "cards": [], "db_id": DB_ID}
         self.overlap.side_effect = overlap
         _, runtime = self.step()
@@ -1835,8 +2129,12 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_export_per_record_and_total_byte_bounds_are_enforced(self):
         self.startup()
         oversized = {"source_key": "oversized", "outcome": "abstained", "extra": "x" * 9000}
-        self.mutate(lambda data: data.update(receipts=[oversized]))
-        result = jobs.export_receipts(self.config, [SESSION])
+        # The current writer refuses this shape; independently exercise the
+        # export boundary against a malformed retained/imported projection.
+        with self.assertRaisesRegex(ValueError, "recording_receipt_byte_limit"):
+            self.mutate(lambda data: data.update(receipts=[oversized]))
+        with patch.object(background_state.SessionStore, "recording_receipts", return_value=[oversized]):
+            result = jobs.export_receipts(self.config, [SESSION])
         self.assertEqual(result["receipts"], [])
         self.assertTrue(result["truncated"])
         near_limit = []
@@ -1858,7 +2156,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         result = jobs.export_receipts(self.config, [SESSION])
         self.assertTrue(result["truncated"])
         self.assertFalse(result["unknown"])
-        jobs._path(self.config, SESSION).unlink()
+        self.discard_session()
         missing = jobs.export_receipts(self.config, [SESSION])
         self.assertEqual(missing["receipts"], [])
         self.assertTrue(missing["unknown"])
@@ -1875,16 +2173,16 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertNotIn(str(self.root), json.dumps(result))
         self.assertTrue(self.state()["jobs"][0]["receipt"]["accepted"])
 
-    def test_export_held_lock_is_bounded_and_reports_unknown(self):
+    def test_export_held_lock_reads_committed_snapshot_without_waiting(self):
         self.startup()
-        lock_path = jobs._directory(self.config) / ".lock"
+        lock_path = background_state.paths(self.config, SESSION).lock
         with lock_path.open("r+") as stream:
             host_files.lock_file(stream, blocking=False)
             started = REAL_MONOTONIC()
             result = jobs.export_receipts(self.config, [SESSION])
             elapsed = REAL_MONOTONIC() - started
         self.assertLess(elapsed, 0.5)
-        self.assertTrue(result["unknown"])
+        self.assertFalse(result["unknown"])
         self.assertEqual(result["receipts"], [])
 
     def test_disabled_mode_never_creates_a_ledger(self):
@@ -2036,7 +2334,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertNotIn('PRIVATE',jobs.encoded(receipt).decode())
         self.assertEqual((runtime.calls,self.reservations,self.accounts,self.writes),([],[],[],[]))
 
-    def test_context_shed_before_exact_job_and_global_core_state_caps(self):
+    def test_context_shed_at_job_bound_but_only_legacy_codec_has_aggregate_cap(self):
         self.closed()
         original=self.state();context=jobs.sanitize_context_diagnostic(None)
         data=copy.deepcopy(original);job=data['jobs'][0]
@@ -2044,7 +2342,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         job['padding']='x'*(jobs.MAX_JOB_BYTES-len(jobs.encoded(job)))
         core=copy.deepcopy(data)
         job['context_diagnostic']=context
-        jobs._write(jobs._path(self.config,SESSION),data)
+        self.write_state(data)
         self.assertEqual(self.state(),core)
         aggregate=copy.deepcopy(original)
         jobs._finish(aggregate,aggregate['jobs'][0],'deferred','assessment_refused')
@@ -2052,8 +2350,11 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         core=copy.deepcopy(aggregate)
         for row in aggregate['jobs']+aggregate['receipts']:row['context_diagnostic']=context
         with patch.object(jobs,'MAX_STATE',len(jobs.encoded(core))):
-            jobs._write(jobs._path(self.config,SESSION),aggregate)
-            self.assertEqual(self.state(),core)
+            self.write_state(aggregate)
+            self.assertEqual(self.state(),aggregate)
+            legacy_path = self.root / "synthetic-legacy-context.json"
+            jobs._write(legacy_path, copy.deepcopy(aggregate))
+            self.assertEqual(json.loads(legacy_path.read_bytes()), core)
         self.assertEqual((self.reservations,self.accounts,self.writes),([],[],[]))
 
     def test_context_shed_preserves_unresolved_core_at_768_byte_boundary(self):
@@ -2178,7 +2479,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         runtime.assess = lambda *a, **k: {**original(*a, **k), "usage": None}
         self.step(runtime)
         job = self.state()["jobs"][0]
-        self.assertEqual((job["phase"], job["reason"]), ("unresolved", "usage_unknown"))
+        self.assertEqual((job["phase"], job["reason"]), ("unresolved", "interrupted_external_intent"))
         self.assertEqual(job["assessment_diagnostic"], {
             "runtime_reason": "timeout", "validation_reason": "unknown"})
         self.assertTrue(self.state()["usage_unknown"])
@@ -2192,7 +2493,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertFalse(exported["unresolved_diagnostics_omitted"])
         row = exported["unresolved_diagnostics"][0]
         self.assertEqual(row, {"session_id": SESSION, "source_key": job["key"],
-            "phase": "unresolved", "reason": "usage_unknown", "ledger_usage_unknown": True,
+            "phase": "unresolved", "reason": "interrupted_external_intent", "ledger_usage_unknown": True,
             "assessment_diagnostic": {"runtime_reason": "timeout", "validation_reason": "unknown"},
             "context_diagnostic": {"observer_memory_delivery":"not_recorded", "prompt_memory_delivery":"not_recorded",
                 "shown_semantic_targets":0, "shown_routing_targets":0, "routing_enabled":False}})
@@ -2212,8 +2513,11 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_malformed_optional_unresolved_row_is_omitted_without_losing_receipts(self):
         self.closed()
-        self.mutate(lambda data: data["jobs"][0].update(phase="unresolved", key="private-not-a-hash"))
-        result = jobs.export_receipts(self.config, [SESSION])
+        self.mutate(lambda data: data["jobs"][0].update(phase="unresolved"))
+        malformed = {**self.state()["jobs"][0], "key": "private-not-a-hash"}
+        with patch.object(background_state.SessionStore, "recording_unsettled",
+                          return_value={"jobs": [malformed], "next_cursor": None}):
+            result = jobs.export_receipts(self.config, [SESSION])
         self.assertTrue(result["unknown"])
         self.assertEqual(result["unresolved_diagnostics"], [])
         self.assertTrue(result["unresolved_diagnostics_omitted"])
@@ -2247,8 +2551,10 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         for value in (None, "x" * 10000, {"runtime_reason": "invalid_output", "extra": "secret"},
                       {"runtime_reason": ["secret"], "validation_reason": "bad"}):
             with self.subTest(value_type=type(value).__name__):
-                self.mutate(lambda data: data["receipts"][0].update(assessment_diagnostic=value))
-                result = jobs.export_receipts(self.config, [SESSION])
+                # Exercise export sanitization independently of writer bounds.
+                receipt = {**self.state()["receipts"][0], "assessment_diagnostic": value}
+                with patch.object(background_state.SessionStore, "recording_receipts", return_value=[receipt]):
+                    result = jobs.export_receipts(self.config, [SESSION])
                 self.assertFalse(result["unknown"])
                 self.assertFalse(result["truncated"])
                 diagnostic = result["receipts"][0]["assessment_diagnostic"]
@@ -2280,13 +2586,13 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         job["padding"] = "x" * (jobs.MAX_JOB_BYTES - len(jobs.encoded({
             **job, "assessment_diagnostic": diagnostic})))
         self.assertEqual(len(jobs.encoded({**job, "assessment_diagnostic": diagnostic})), 32 * 1024)
-        jobs._write(jobs._path(self.config, SESSION), data)
+        self.write_state(data)
         jobs._finish(data, job, "unresolved", "usage_unknown", diagnostic=diagnostic)
         self.assertGreater(len(jobs.encoded(job)), jobs.MAX_JOB_BYTES)
         expected = json.loads(json.dumps(data))
         expected["jobs"][0].pop("assessment_diagnostic")
         self.assertLessEqual(len(jobs.encoded(expected["jobs"][0])), jobs.MAX_JOB_BYTES)
-        jobs._write(jobs._path(self.config, SESSION), data)
+        self.write_state(data)
         self.assertEqual(self.state(), expected)
         self.assertEqual((self.state()["jobs"][0]["phase"], self.state()["jobs"][0]["reason"]),
                          ("unresolved", "usage_unknown"))
@@ -2307,7 +2613,7 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(len(jobs.encoded({**job, "phase": "write_intent"})), 32 * 1024 + 6)
         core = {k: v for k, v in job.items() if k != "assessment_diagnostic"}
         self.assertLessEqual(len(jobs.encoded({**core, "phase": "write_intent"})), jobs.MAX_JOB_BYTES)
-        jobs._write(jobs._path(self.config, SESSION), data)
+        self.write_state(data)
         durable_at_send = []
         def native(config, frozen, timeout):
             durable_at_send.append(self.state()["jobs"][0])
@@ -2327,12 +2633,13 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertFalse(self.step(runtime, native_write=native)[0])
         self.assertEqual(len(self.writes), 1)
 
-    def test_optional_diagnostics_drop_before_aggregate_core_state_cap(self):
+    def test_legacy_codec_sheds_optional_diagnostics_at_aggregate_cap_without_current_store_changes(self):
         self.closed()
         self.step(FakeRuntime(self, reason="abstained"))
         self.remove_context_diagnostics()
         self.source_start("turn-2")
         self.assertEqual(jobs.notice(self.config, self.event("turn-2"))["outcome"], "admitted")
+        before = self.state_bytes()
         data = self.state()
         data["jobs"][0]["assessment_diagnostic"] = {
             "runtime_reason": "unknown", "validation_reason": "unknown"}
@@ -2343,18 +2650,60 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
         cap = len(jobs.encoded(core))
         self.assertGreater(len(jobs.encoded(data)), cap)
         self.assertTrue(all(len(jobs.encoded(job)) <= jobs.MAX_JOB_BYTES for job in data["jobs"]))
+        legacy_path = self.root / "synthetic-legacy-diagnostics.json"
         with patch.object(jobs, "MAX_STATE", cap):
-            jobs._write(jobs._path(self.config, SESSION), data)
-            self.assertEqual(self.state(), core)
-            self.assertEqual(jobs._path(self.config, SESSION).stat().st_size, cap)
+            jobs._write(legacy_path, data)
+            self.assertEqual(json.loads(legacy_path.read_bytes()), core)
+            self.assertEqual(legacy_path.stat().st_size, cap)
+        self.assertEqual(self.state_bytes(), before)
         self.assertEqual(self.state()["counts"], core["counts"])
         self.assertEqual(self.writes, [])
 
-    def test_optional_diagnostic_removal_never_rescues_oversized_core_state(self):
+    def test_valid_keyed_rows_and_additive_metadata_update_above_retired_whole_file_cap(self):
+        self.begin()
+        with background_state.transaction(self.config, SESSION) as store:
+            data = store.load_recording()
+            prototype = copy.deepcopy(data["jobs"][0])
+            prototype["padding"] = ""
+            prototype["padding"] = "x" * (jobs.MAX_JOB_BYTES - 512 - len(jobs.encoded(prototype)))
+            data["jobs"][0].update(prototype)
+            store.save_recording(data)
+            for index in range(jobs.MAX_JOBS - 1):
+                job = copy.deepcopy(prototype)
+                job.update(key=f"{index:064x}", turn_id=f"large-synthetic-{index}")
+                self.assertLess(len(jobs.encoded(job)), jobs.MAX_JOB_BYTES)
+                store.put_recording_job(job)
+            data = store.load_recording()
+            data["future_metadata"] = ""
+            metadata = {key: value for key, value in data.items() if key != "jobs"}
+            data["future_metadata"] = "m" * (
+                background_state.MAX_CONTROL_BYTES - 2048 - len(jobs.encoded(metadata)))
+            store.save_recording(data)
+            retained_metadata = data["future_metadata"]
+        before = self.state()
+        self.assertEqual(len(before["jobs"]), jobs.MAX_JOBS)
+        self.assertGreater(len(jobs.encoded(before)), jobs.MAX_STATE)
+        self.source_complete()
+        self.source_start("capacity-after-large-state")
+        self.assertEqual(jobs.notice(self.config, self.event("capacity-after-large-state")),
+                         {"outcome": "capacity"})
+        self.assertEqual(self.state()["counts"]["capacity"], 1)
+        self.assertTrue(jobs.close_turn(self.config, SESSION, ended=True))
+        after = self.state()
+        self.assertTrue(after["ended"])
+        self.assertEqual(len(after["jobs"]), jobs.MAX_JOBS)
+        self.assertTrue(all(job["phase"] == "observing" for job in after["jobs"]))
+        self.assertEqual(after["future_metadata"], retained_metadata)
+        self.assertGreater(len(jobs.encoded(after)), jobs.MAX_STATE)
+        self.assertTrue(all(len(jobs.encoded(job)) <= jobs.MAX_JOB_BYTES for job in after["jobs"]))
+        self.assertEqual((self.reservations, self.accounts, self.writes), ([], [], []))
+        self.identity.assert_not_called()
+        self.overlap.assert_not_called()
+
+    def test_current_job_and_legacy_aggregate_caps_refuse_without_mutation(self):
         self.closed()
         original = self.state()
-        path = jobs._path(self.config, SESSION)
-        before = path.read_bytes()
+        before = self.state_bytes()
         diagnostic = {"runtime_reason": "timeout", "validation_reason": "unknown"}
         with self.subTest(boundary="per_job"):
             data = json.loads(json.dumps(original))
@@ -2363,17 +2712,17 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             job["padding"] = "x" * (jobs.MAX_JOB_BYTES + 1 - len(jobs.encoded(job)))
             self.assertEqual(len(jobs.encoded(job)), jobs.MAX_JOB_BYTES + 1)
             job["assessment_diagnostic"] = diagnostic
-            with self.assertRaisesRegex(ValueError, "recording_state_cap"):
-                jobs._write(path, data)
-            self.assertEqual(path.read_bytes(), before)
+            with self.assertRaisesRegex(ValueError, "recording_job_cap"):
+                self.write_state(data)
+            self.assertEqual(self.state_bytes(), before)
         with self.subTest(boundary="aggregate"):
             data = json.loads(json.dumps(original))
             core_bytes = len(jobs.encoded(data))
             data["jobs"][0]["assessment_diagnostic"] = diagnostic
             with patch.object(jobs, "MAX_STATE", core_bytes - 1):
                 with self.assertRaisesRegex(ValueError, "recording_state_cap"):
-                    jobs._write(path, data)
-            self.assertEqual(path.read_bytes(), before)
+                    jobs._write(self.root / "oversized-legacy-state.json", data)
+            self.assertEqual(self.state_bytes(), before)
         self.assertEqual(self.state(), original)
         self.assertEqual((self.reservations, self.accounts, self.writes), ([], [], []))
 
@@ -2456,11 +2805,11 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
             "database_name": "project", "database_path": "/srv/mneme/misc.db"}))
         self.binding = {"workspace_root": str(self.workspace), "workspace_origin": str(self.workspace)}
         self.hook = self.root / "device-hook.json"
-        self.hook.write_text("{}")
         self.config.update(schema="mneme.codex-hooks.config.v11", memory_scope="misc",
             memory_mode="async", project_root=self.workspace, service_config=self.service.resolve(),
             workspace_binding=self.binding, excluded_roots=[], _config_path=self.hook,
             store_target={"db_alias": "project", "database_path": "/srv/mneme/misc.db", "db_id": DB_ID})
+        self.write_hook_config(self.hook)
 
     def test_notes_and_episodes_keep_original_workspace_provenance(self):
         from urllib.parse import parse_qs, urlsplit
@@ -2468,8 +2817,8 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
             with self.subTest(kind=kind):
                 if self.path().exists():
                     self.path().unlink()
-                if jobs._path(self.config, SESSION).exists():
-                    jobs._path(self.config, SESSION).unlink()
+                if self.state_exists():
+                    self.discard_session()
                 job = self.closed()
                 _, runtime = self.step(FakeRuntime(self, kind=kind))
                 self.assertEqual(len(runtime.calls), 1)
@@ -2494,8 +2843,8 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
             with self.subTest(conditional=conditional):
                 if self.path().exists():
                     self.path().unlink()
-                if jobs._path(self.config, SESSION).exists():
-                    jobs._path(self.config, SESSION).unlink()
+                if self.state_exists():
+                    self.discard_session()
                 route = RecordingJobsTests.routed_closed(self, conditional=conditional)
                 _, runtime = self.step(FakeRuntime(self, routing=True))
                 self.assertEqual(len(runtime.calls), 1)
@@ -2584,7 +2933,7 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertFalse(worked)
         self.assertEqual(runtime.calls, [])
         self.assertEqual(self.writes, [])
-        self.assertFalse(jobs._path(self.config, SESSION).exists())
+        self.assertFalse(self.state_exists())
 
     def test_long_unicode_workspace_keeps_full_body_with_bounded_reference(self):
         origin = "/" + "記憶" * 600
@@ -2597,14 +2946,14 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
 
     def test_same_session_cannot_rebind_or_reset_recording_accounting(self):
         self.begin()
-        before = jobs._path(self.config, SESSION).read_bytes()
+        before = self.state_bytes()
         other = self.root / "other"
         other.mkdir()
         current = {**self.config, "project_root": other,
             "workspace_binding": {"workspace_root": str(other), "workspace_origin": str(other)}}
         jobs.session_start(current, {"session_id": SESSION, "source": "startup"})
         self.assertFalse(jobs._transaction(current, SESSION, lambda d: (d.update(counts={}), True))[0])
-        self.assertEqual(jobs._path(self.config, SESSION).read_bytes(), before)
+        self.assertEqual(self.state_bytes(), before)
 
     def test_job_origin_tampering_refuses_all_native_and_provider_work(self):
         self.closed()
@@ -2619,7 +2968,8 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
     def test_exclusions_added_after_admission_block_native_and_provider(self):
         self.closed()
         before = self.state()["counts"].copy()
-        self.hook.write_text(json.dumps({"excluded_roots": [str(self.workspace)]}))
+        value = json.loads(self.hook.read_text())
+        self.hook.write_text(json.dumps({**value, "excluded_roots": [str(self.workspace)]}))
         _, runtime = self.step()
         self.assertEqual(runtime.calls, [])
         self.identity.assert_not_called()
@@ -2628,13 +2978,13 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.state()["counts"]["admitted"], before["admitted"])
         self.assertEqual(self.state()["counts"]["deferred"], 1)
 
-    def test_config_drift_after_reserve_settles_no_call_and_never_writes(self):
+    def test_workspace_excluded_after_claim_settles_no_call_and_never_writes(self):
         self.closed()
-        def reserve(key):
-            self.reservations.append(key)
-            self.hook.write_text('{"changed":true}')
-            return True
-        _, runtime = self.step(reserve=reserve)
+        def exclude_workspace(key):
+            value = json.loads(self.hook.read_text())
+            self.hook.write_text(json.dumps({**value, "excluded_roots": [str(self.workspace)]}))
+        with self.assessment_hooks(after_claim=exclude_workspace):
+            _, runtime = self.step()
         self.assertEqual(runtime.calls, [])
         self.assertEqual(len(self.accounts), 1)
         self.assertFalse(self.accounts[0][1]["provider_attempt"])
@@ -2654,14 +3004,45 @@ class MiscRecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(len(self.accounts), 1)
         self.assertEqual(self.writes, [])
         # The existing ledger and paid/source identities remain; no fresh allowance.
-        data = jobs._load(jobs._path(self.config, SESSION), SESSION)
+        data = self.state()
         self.assertEqual(data["counts"]["admitted"], 1)
         self.assertEqual(data["workspace_binding"], self.binding)
+
+    def test_pinned_owner_transport_refresh_still_uses_catalog_and_expected_id(self):
+        original = self.closed()
+        pin = jobs._config_digest(self.config)
+        service = json.loads(self.service.read_text())
+        current_url = "http://127.0.0.1:18767/"
+        self.service.write_text(json.dumps({**service, "url": current_url}, indent=2))
+        self.assertEqual(jobs._config_digest(self.config), pin)
+        frozen = []
+        def native(config, job, timeout):
+            self.assertEqual(self.state()["jobs"][0]["phase"], "write_intent")
+            self.assertEqual(job["phase"], "frozen")
+            frozen.append(copy.deepcopy(job))
+            return jobs._native_write(config, job, timeout)
+        with patch("mcp_client.McpClient") as factory:
+            client = factory.return_value
+            client.call_tool.return_value = [{"db": "project", "name": "project", "state": "open",
+                "configured_path": "/srv/mneme/misc.db", "db_id": DB_ID}]
+            client.save_verified.return_value = {"db": "project", "db_id": DB_ID, "id": OTHER_DB,
+                "readback_status": "verified", "replayed": False}
+            _, runtime = self.step(native_write=native)
+            factory.assert_called_once()
+            self.assertEqual(factory.call_args.args[0], current_url)
+            client.call_tool.assert_called_once_with("databases", {})
+            client.save_verified.assert_called_once_with("project", {**frozen[0]["payload"], "kind": "note"},
+                                                        expected_db_id=DB_ID)
+            client.close.assert_called_once()
+        self.assertEqual((len(runtime.calls), len(self.accounts), len(frozen)), (1, 1, 1))
+        self.assertEqual(frozen[0]["key"], original["key"])
+        self.assertEqual(self.state()["counts"]["verified"], 1)
+        self.assertFalse(self.step(runtime)[0])
 
     def test_immediate_native_save_recheck_after_catalog_prevents_write(self):
         from target_policy import misc_policy
         policy = misc_policy(self.config)
-        job = {"config_sha256": jobs._config_digest(self.config), "db_id": DB_ID,
+        job = {"config_sha256": jobs._legacy_config_digest(self.config), "db_id": DB_ID,
             "db_alias": "project", "store_target": policy.canonical(), "workspace_binding": self.binding,
             "proposal_kind": "lesson", "payload": {"summary": "A fact", "body": "A body"}}
         catalog = [{"db": "project", "name": "project", "state": "open",
@@ -2725,7 +3106,7 @@ class TopicRecordingJobsTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(receipt["tag_context"], context.snapshot())
         self.assertEqual(receipt["proposal"]["tags"], ["people", "rust"])
         self.assertNotIn(context.guide["text"], jobs.encoded(receipt).decode())
-        enqueue.assert_called_once_with(self.config, DB_ID, [OTHER_DB])
+        enqueue.assert_called_once_with(jobs._checked_config(self.config), DB_ID, [OTHER_DB])
 
     def test_invalid_guide_context_does_not_disable_otherwise_valid_recording(self):
         from tag_context import disabled

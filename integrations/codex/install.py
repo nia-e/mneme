@@ -23,14 +23,14 @@ except ImportError:
 
 SCHEMA = "mneme.codex-install.v1"
 HOST_PLATFORM = "windows" if os.name == "nt" else "posix"
-CONFIG_REVISION = 44
-EXISTING_SERVICE_REVISION = 45
-EXISTING_SERVICE_REVISIONS = (21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, EXISTING_SERVICE_REVISION)
+CONFIG_REVISION = 46
+EXISTING_SERVICE_REVISION = 47
+EXISTING_SERVICE_REVISIONS = (21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, EXISTING_SERVICE_REVISION)
 SUPPORTED_APPLY_REVISIONS = tuple(range(20, EXISTING_SERVICE_REVISION + 1))
 SERVER = "mneme_project"
 BEGIN = "# BEGIN mneme-codex-v1"
 END = "# END mneme-codex-v1"
-PROGRAMS = ("hooks.py", "mcp_client.py", "service.py", "memory.py", "launcher.py", "hook_recall.py", "profile.py", "library_launcher.py", "shadow.py", "reader_worker.py", "reader_runtime.py", "reader_contract.py", "turn_observer.py", "rollout_primitives.py", "recording_contract.py", "recording_jobs.py", "routing_memory.py", "routing_contract.py", "librarian_policy.py", "touchstone_contract.py", "target_policy.py", "misc_binding.py", "misc_config.py", "hook_launcher.py", "tag_config.py", "tag_context.py", "stewardship.py", "stewardship_contract.py", "host_files.py", "host_process.py", "host_platform.py", "store_registry.py", "registry_config.py", "registry_runtime.py", "registry_reader.py", "registry_recording.py", "core_hook.py", "guidance.py", "touchstone_handoff.py", "assessment.py", "capture_source.py", "claude_observer.py", "claude_runtime.py", "claude_config.py", "claude_hooks.py", "review_contract.py", "stable_hooks.py", "session_activity.py", "packet_accounting.py")
+PROGRAMS = ("hooks.py", "mcp_client.py", "service.py", "memory.py", "launcher.py", "hook_recall.py", "profile.py", "library_launcher.py", "shadow.py", "reader_worker.py", "reader_runtime.py", "reader_contract.py", "turn_observer.py", "rollout_primitives.py", "recording_contract.py", "recording_jobs.py", "routing_memory.py", "routing_contract.py", "librarian_policy.py", "touchstone_contract.py", "target_policy.py", "misc_binding.py", "misc_config.py", "hook_launcher.py", "tag_config.py", "tag_context.py", "stewardship.py", "stewardship_contract.py", "host_files.py", "host_process.py", "host_platform.py", "store_registry.py", "registry_config.py", "registry_runtime.py", "registry_reader.py", "registry_recording.py", "core_hook.py", "guidance.py", "touchstone_handoff.py", "assessment.py", "capture_source.py", "claude_observer.py", "claude_runtime.py", "claude_config.py", "claude_hooks.py", "review_contract.py", "stable_hooks.py", "session_activity.py", "background_state.py", "background_policy.py", "background_adopt.py", "background_config.py")
 LEGACY_TOOLS = ["recall_context", "get", "capture", "supersede", "status"]
 EPISODE_TOOLS = [*LEGACY_TOOLS, "episode"]
 SAVE_TOOLS = [*EPISODE_TOOLS, "save"]
@@ -63,7 +63,10 @@ V30_DESTINATIONS = (*V28_DESTINATIONS, *(("lib/" + name, False) for name in PROG
 V32_DESTINATIONS = (*V30_DESTINATIONS, ("lib/review_contract.py", False))
 V34_DESTINATIONS = (*V32_DESTINATIONS, ("lib/stable_hooks.py", False))
 V36_DESTINATIONS = (*V34_DESTINATIONS, ("lib/session_activity.py", False))
-DESTINATIONS = (*V36_DESTINATIONS, ("lib/packet_accounting.py", False))
+# These receipts keep their exact old payload inventory. Bundle revisions are
+# installation evidence, not background-session data format versions.
+V38_DESTINATIONS = (*V36_DESTINATIONS, ("lib/packet_accounting.py", False))
+DESTINATIONS = (*V36_DESTINATIONS, *(("lib/" + name, False) for name in PROGRAMS[48:]))
 RECALL_MODES = ("reminder", "automatic", "shadow", "async")
 RECORDING_MODES = ("off", "automatic")
 SHADOW_MODELS = ("gpt-5.6-sol", "gpt-5.6-terra")
@@ -470,7 +473,9 @@ def validate_plan(plan):
     validate_tag_config(plan)
     if revision >= 24 and plan.get("host_platform") not in ("windows", "posix"):
         raise ValueError("invalid planned host platform")
-    expected_destinations = (current_destinations(plan_platform(plan)) if revision >= 38 else
+    expected_destinations = (current_destinations(plan_platform(plan)) if revision >= 46 else
+                             tuple((name + ".exe" if executable and plan_platform(plan) == "windows" else name, executable)
+                                   for name, executable in V38_DESTINATIONS) if revision >= 38 else
                              tuple((name + ".exe" if executable and plan_platform(plan) == "windows" else name, executable)
                                    for name, executable in V36_DESTINATIONS) if revision >= 36 else
                              tuple((name + ".exe" if executable and plan_platform(plan) == "windows" else name, executable)

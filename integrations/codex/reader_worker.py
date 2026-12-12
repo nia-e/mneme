@@ -22,25 +22,21 @@ from typing import Any
 import host_files
 import host_process
 import capture_source
-import packet_accounting
+import background_state
 from rollout_primitives import read_regular
 from reader_contract import plan as reader_plan, prepare as reader_prepare
-from librarian_policy import resolve, LibrarianBudget, IDLE_SECONDS
+from librarian_policy import resolve, IDLE_SECONDS
 from touchstone_contract import delivery_cache_fingerprint
 from target_policy import (target_kwargs, global_preferences_policy,
                            GLOBAL_PREFERENCE_CUE)
 
 SCHEMA = "mneme.codex-reader.state.v3"
 ID = re.compile(r"^[A-Za-z0-9_:.-]{1,160}$")
-MAX_STATE = 18_000
+MAX_STATE = background_state.MAX_READER_BYTES
 MAX_SELECTION_BYTES = 4096
 MAX_PROMPT = 4096
 MAX_WORKSPACE_BINDING = 16 * 1024
 MAX_FRAGMENT = 360
-# Medium aliases for offline callers; operational admission resolves captured policy.
-MAX_ATTEMPTS = LibrarianBudget().attempts
-MAX_INPUT = LibrarianBudget().input_tokens
-MAX_OUTPUT = LibrarianBudget().output_tokens
 MAX_WORKERS = 2
 STATE_LOCK_SECONDS = 0.5
 
@@ -153,12 +149,12 @@ def _paths(config: dict[str, Any], session_id: str) -> tuple[Path, Path]:
 
 
 def _new(config=None) -> dict[str, Any]:
-    return {"schema": SCHEMA if config is None else capture_source.schema(config, SCHEMA, "reader"), "generation": secrets.token_hex(16), "epoch": 0,
+    # The containing SQLite control record owns the format version. Model/tool
+    # editions and diagnostic totals are not part of this execution contract.
+    return {"generation": secrets.token_hex(16), "epoch": 0,
             "context_generation": 0, "active": None, "pending": None,
-            "inflight": None, "reservation": None, "ready": None, "fence": "",
-            "prior": "", "emitted": [], "attempts": 0, "input_tokens": 0,
-            "output_tokens": 0, "cached_input_tokens": 0, "reasoning_output_tokens": 0,
-            "unknown_usage": False, "worker_pid": None, "worker_identity": None,
+            "inflight": None, "ready": None, "fence": "", "prior": "",
+            "emitted": [], "worker_pid": None, "worker_identity": None,
             "counts": {name: 0 for name in ("selected", "ready", "emitted", "dropped", "failed", "abstained", "capacity")},
             "touched": time.time()}
 
@@ -170,8 +166,29 @@ def valid_legacy_state(data: Any, config=None) -> bool:
 
 
 def _valid(data: Any, config=None) -> bool:
-    expected = SCHEMA if config is None else capture_source.schema(config, SCHEMA, "reader")
-    return _valid_shape(data, expected)
+    """Validate execution fields, not an old JSON mirror or optional telemetry."""
+    return (isinstance(data, dict)
+            and isinstance(data.get("generation"), str) and len(data["generation"]) == 32
+            and type(data.get("epoch")) is int and data["epoch"] >= 0
+            and type(data.get("context_generation")) is int and data["context_generation"] >= 0
+            and isinstance(data.get("fence"), str) and len(data["fence"]) in (0, 32)
+            and all(key in data and (data[key] is None or isinstance(data[key], dict))
+                    for key in ("active", "pending", "inflight", "ready"))
+            and isinstance(data.get("prior"), str) and len(data["prior"].encode()) <= MAX_FRAGMENT
+            and isinstance(data.get("emitted"), list) and len(data["emitted"]) <= 32)
+
+
+def _normalize_diagnostics(data):
+    """Missing or damaged optional counters cannot disable a reader."""
+    counters = data.get("counts")
+    counters = dict(counters) if isinstance(counters, dict) else {}
+    for name in ("selected", "ready", "emitted", "dropped", "failed", "abstained", "capacity"):
+        amount = counters.get(name)
+        if type(amount) is not int or not 0 <= amount <= 1_000_000:
+            counters[name] = 0
+    changed = counters != data.get("counts")
+    data["counts"] = counters
+    return changed
 
 
 def _valid_shape(data: Any, expected: str) -> bool:
@@ -200,9 +217,10 @@ def _count(data: dict[str, Any], name: str) -> None:
         counters[name] = min(counters[name] + 1, 1_000_000)
 
 
-def _write(path: Path, data: dict[str, Any]) -> None:
+def _bound_state(data: dict[str, Any]) -> None:
     def encode():
-        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+        control = {key: value for key, value in data.items() if key not in background_state.DERIVED_READER_FIELDS}
+        return json.dumps(control, ensure_ascii=False, separators=(",", ":")).encode()
     raw = encode()
     if len(raw) > MAX_STATE and "last_selection" in data:
         # Diagnostics must never displace useful recall or settled accounting.
@@ -242,7 +260,7 @@ def _write(path: Path, data: dict[str, Any]) -> None:
             raw = encode()
     if len(raw) > MAX_STATE:
         raise ValueError("reader state too large")
-    host_files.atomic_write(path, raw)
+
 
 
 def _fence(config: dict[str, Any], session_id: str) -> str | None:
@@ -296,119 +314,177 @@ def _rotate_context(config: dict[str, Any], session_id: str) -> bool:
 
 def _config_current(config):
     """Production hooks capture this at load; direct offline callers capture once."""
-    from recording_jobs import _config_digest
+    from background_config import current_config, checked_targets
+    from background_policy import recall_contract, fingerprint
     try:
-        resolve(config)
-        live = _config_digest(config)
+        current = current_config(config)
+        # Model/runtime choice is a transient execution witness, not a durable
+        # permission or source identity. A captured old worker may settle but
+        # must not start another job with settings the operator has replaced.
+        if _runtime_settings(config) != _runtime_settings(current):
+            return None
+        live = fingerprint(recall_contract(current, checked_targets(current)))
         captured = config.setdefault("_reader_config_pin", live)
         return captured if captured == live else None
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
+def _runtime_settings(config):
+    """Configured selectors only: do not pin discovered executable editions."""
+    from background_policy import fingerprint
+    policy = resolve(config)
+    command = "reader_claude" if policy.assessor == "claude_code" else "reader_codex"
+    return fingerprint({"model": policy.model, "effort": policy.effort,
+                        "assessor": policy.assessor,
+                        "command": str(config.get(command, "claude" if policy.assessor == "claude_code" else "codex")),
+                        "pinned_sha256": config.get(command + "_sha256"),
+                        "auth": str(config["reader_auth"]) if config.get("reader_auth") is not None else None})
+
+
+def _refresh_runtime_config(config):
+    """Same semantic owner/policy, fresh settings; never discover a new owner."""
+    from background_config import current_config, checked_targets
+    from background_policy import (recall_contract, capture_contract,
+                                   maintenance_contract, fingerprint)
+    try:
+        current = current_config(config)
+        targets = checked_targets(current)
+        pin = fingerprint(recall_contract(current, targets))
+        if (pin != config.get("_reader_config_pin")
+                or _runtime_settings(current) == _runtime_settings(config)):
+            return None
+        # One worker also serves recording and maintenance. Refreshing its model
+        # must not quietly acquire a new grant in either sibling lane.
+        previous_targets = checked_targets(config)
+        if any(contract(config, previous_targets) != contract(current, targets)
+               for contract in (capture_contract, maintenance_contract)):
+            return None
+        current["_reader_config_pin"] = pin
+        return current
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
 def _state(config: dict[str, Any], session_id: str, mutate, *, create: bool = True,
            allow_stale: bool = False, lock_timeout: float = 0):
-    """Return (success, result); retry only lock contention within this allowance."""
-    migration_lease = None
+    """One session transaction; never publish a second authoritative JSON view.
+
+    Late call receipts may settle against their original claim without a current
+    policy proof. New work always checks the foreground execution fence while
+    holding the same reader lock used by lifecycle rebinding.
+    """
     try:
         pin = None if allow_stale else _config_current(config)
         if not allow_stale and pin is None:
             return False, None
-        directory = _directory(config)
-        if create:
-            host_files.ensure_state_directory(directory)
-        path, lock = _paths(config, session_id)
-        fd = host_files.open_regular(lock, os.O_RDWR | (os.O_CREAT if create else 0))
-        with os.fdopen(fd, "rb+") as stream:
-            host_files.lock_file_bounded(stream, timeout=lock_timeout)
+
+        def admit():
             if not allow_stale:
                 from registry_runtime import reader_session_current
                 if not reader_session_current(config, session_id):
+                    raise background_state.StoreError("reader_session_changed")
+
+        with background_state.transaction(config, session_id, create=create,
+                                          lock_timeout=lock_timeout, admit=admit) as store:
+            data = store.load_reader()
+            fresh = data is None
+            if fresh:
+                if not create:
                     return False, None
-            legacy_raw = None
-            fresh = not os.path.lexists(path)
-            if not fresh:
-                if path.is_symlink() or path.stat().st_size > MAX_STATE:
-                    return False, None
-                raw = read_regular(path, MAX_STATE)
-                if len(raw) > MAX_STATE:
-                    return False, None
-                data = json.loads(raw)
-                if not _valid(data, config):
-                    if not valid_legacy_state(data, config):
-                        return False, None
-                    # Hold the same worker lease old workers use through DB and
-                    # schema publication. A PID snapshot alone cannot fence them.
-                    migration_lease = os.fdopen(host_files.open_regular(
-                        path.with_suffix(".worker.lock"), os.O_RDWR | os.O_CREAT), "rb+")
-                    host_files.lock_file(migration_lease, blocking=False)
-                    # Ordinary access cannot declare an old actor retired. The
-                    # upgrader must first establish quiescence; no paid recovery
-                    # or lifetime-budget reset is smuggled into migration.
-                    if (data.get("reservation") is not None or data.get("inflight") is not None
-                            or data.get("worker_pid") is not None and _alive(data.get("worker_pid"), data.get("worker_identity"))
-                            or data.get("worker_pid") is None and data.get("worker_identity") is not None):
-                        return False, None
-                    legacy_raw = raw
-                    data["schema"] = capture_source.schema(config, SCHEMA, "reader")
-            elif create:
-                data = _new(config)
-            else:
-                return False, None
+                data = store.load_reader(default=_new(config))
+            if not _valid(data, config):
+                raise ValueError("invalid_reader_control")
+            diagnostics_changed = _normalize_diagnostics(data)
+            store.mirror(data)
             rebound = not allow_stale and data.get("config_pin") != pin
-            if rebound:
-                # A waiter may have fallen behind a new policy's writer. Only
-                # a rebind needs another native selection under this lock;
-                # never replace a newer ledger pin with a pre-wait snapshot.
-                # Old paid results settle through explicit allow_stale calls.
-                if lock_timeout and _config_current(config) != pin:
-                    return False, None
+            if rebound and lock_timeout and _config_current(config) != pin:
+                raise background_state.StoreError("reader_configuration_changed")
             from recording_jobs import _bind_workspace
             bound = _bind_workspace(config, data)
-            ledger = packet_accounting.Ledger(path.with_suffix(".accounting.sqlite3"),
-                capture_source.source_host(config), session_id, data, legacy_raw=legacy_raw, fresh=fresh)
-            try:
-                mirrored_keys = (*packet_accounting.FIELDS, "routing_usage", "reservation", "reservation_call_id")
-                before_accounting = {key: data.get(key) for key in mirrored_keys}
-                ledger.mirror(data)
-                repaired = before_accounting != {key: data.get(key) for key in mirrored_keys}
-                if rebound:
-                    # Invalidate payload/history, NOT outstanding paid-call identities or totals.
-                    data.update(config_pin=pin, generation=secrets.token_hex(16),
+            runtime_changed = runtime_bound = False
+            if not allow_stale:
+                settings = _runtime_settings(config)
+                previous_settings = data.get("runtime_settings")
+                runtime_changed = previous_settings is not None and previous_settings != settings
+                runtime_bound = previous_settings != settings
+                data["runtime_settings"] = settings
+            if rebound:
+                previous = data.get("config_pin")
+                data["config_pin"] = pin
+                adoption = data.get("adoption")
+                legacy_context = previous is None and isinstance(adoption, dict)
+                if legacy_context:
+                    # The old pin attested bytes, not this semantic policy. Its
+                    # immutable adoption preimages preserve the full payload;
+                    # retain a compact retirement pointer rather than blessing
+                    # old prepared cards or task context under a new owner.
+                    fields = ("active", "pending", "ready", "prior", "emitted", "last_selection")
+                    adoption["reader_context_retired"] = {
+                        "reason": "legacy_policy_unverified", "generation": data["generation"],
+                        "fields": [key for key in fields if data.get(key)]}
+                    data.update(active=None, pending=None)
+                if previous is not None or legacy_context:
+                    # Only the ephemeral reader interpretation changes. Stable
+                    # source identities, unstarted work and recording history do
+                    # not become new work because configuration was reloaded.
+                    data.update(generation=secrets.token_hex(16),
                                 context_generation=data["context_generation"] + 1,
-                                epoch=data["epoch"] + 1, active=None, pending=None, ready=None,
-                                prior="", emitted=[])
-                    if data.get("reservation") is None:
-                        data["inflight"] = None  # Unpaid obsolete native work needs no settlement.
+                                ready=None, prior="", emitted=[])
                     data.pop("last_selection", None)
-                data["_accounting"] = ledger
+                    if data.get("reservation") is None:
+                        data["inflight"] = None
+            elif runtime_changed:
+                # Delivered evidence and queued source identities still mean
+                # the same thing. Only the process conversation is obsolete.
+                ready = data.get("ready")
+                if isinstance(ready, dict):
+                    ready.setdefault("activity_origin", _activity_origin(data, ready))
+                    ready.setdefault("selection_digest", None)
+                _restore_unclaimed_reader(config, session_id, data, store)
+                data.update(generation=secrets.token_hex(16),
+                            context_generation=data["context_generation"] + 1)
+            data["_store"] = store
+            try:
                 result, changed = mutate(data)
-                data.pop("_accounting", None)
-                ledger.mirror(data)
-                publish = changed or rebound or bound or repaired or ledger.dirty or legacy_raw is not None
-                ledger.commit()
-                if publish:
-                    data["touched"] = time.time()
-                    _write(path, data)
-                # DB commit without JSON acknowledgement never authorizes a call.
-                return True, result
             finally:
-                ledger.close()
+                data.pop("_store", None)
+            store.mirror(data)
+            if changed or rebound or runtime_bound or bound or fresh or diagnostics_changed or store.dirty:
+                data["touched"] = time.time()
+                _bound_state(data)
+                store.save_reader(data)
+        return True, result
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, sqlite3.Error):
         return False, None
-    finally:
-        if migration_lease is not None:
-            migration_lease.close()
 
 
 def _packet(data, pending, kind="user_message"):
     if not isinstance(pending, dict):
         return None
-    return data["_accounting"].lookup(kind, pending.get("turn"), pending.get("request"))
+    return data["_store"].lookup(kind, pending.get("turn"), pending.get("request"))
+
+
+def _restore_unclaimed_reader(config, session, data, store):
+    """A settings-only handoff may return a taken, never-attempted source job.
+
+    Any durable call, including a settled matcher, makes replay unsafe. This is
+    not recovery of paid work and does not depend on token telemetry.
+    """
+    pending, active = data.get("inflight"), data.get("active")
+    if (not isinstance(pending, dict) or not isinstance(active, dict)
+            or data.get("pending") is not None or data.get("reservation") is not None
+            or data.get("ended") or active.get("closed")
+            or any(active.get(key) != pending.get(key) for key in ("turn", "request", "epoch"))
+            or data.get("fence") != _fence(config, session)):
+        return
+    event = store.lookup("user_message", pending.get("turn"), pending.get("request"))
+    if store.allowed(event) and not store.has_call(event):
+        data.update(pending=pending, inflight=None)
 
 
 def _packet_allowed(data, pending, config):
-    return data["_accounting"].allowed(_packet(data, pending), resolve(config))
+    return data["_store"].allowed(_packet(data, pending))
 
 
 def notice(config: dict[str, Any], event: dict[str, Any], substantive: bool) -> dict[str, Any]:
@@ -420,7 +496,6 @@ def notice(config: dict[str, Any], event: dict[str, Any], substantive: bool) -> 
     if _config_current(config) is None:
         _activity_emit(config, event, "recall_admission", "busy", reason="configuration_unavailable")
         return {"outcome": "busy"}
-    budget = resolve(config)
     identity = _identity(event, prompt=True)
     if identity is None:
         return {"outcome": "skipped"}
@@ -434,7 +509,7 @@ def notice(config: dict[str, Any], event: dict[str, Any], substantive: bool) -> 
                                selection_digest=_activity_digest(config), at=int(time.time()), reason=reason)
             return outcome, changed
         try:
-            packet, fresh_packet = data["_accounting"].bind("user_message", turn, digest)
+            packet, fresh_packet = data["_store"].bind("user_message", turn, digest)
         except ValueError:
             return done("invalid_identity", False, "identity_conflict")
         active = data["active"]
@@ -460,8 +535,6 @@ def notice(config: dict[str, Any], event: dict[str, Any], substantive: bool) -> 
         if capture_source.source_host(config) != "codex" or not substantive or not prompt.strip() or config.get("schema") == "mneme.codex-hooks.config.v13" and config.get("recall_mode") != "automatic":
             return done("skipped", True, "disabled" if config.get("schema") == "mneme.codex-hooks.config.v13" and config.get("recall_mode") != "automatic" else "non_substantive")
         data["prior"] = _fragment(prompt)
-        if not data["_accounting"].allowed(packet, budget):
-            return done("budget", True, "packet_budget")
         data["pending"] = {"turn": turn, "request": digest, "epoch": data["epoch"]}
         return done("queued", True)
     # Prompt admission remains best effort: retrying it could reorder an old
@@ -524,11 +597,13 @@ def consume(config: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
             _count(data, "dropped")
             data["ready"] = None
             return ("stale", [], None), True
-        # Existing publication/reset invariants bind a current ready packet to
-        # this generation. Derive only after every active/fence check succeeds;
-        # stale packets do not borrow the new generation's provenance.
-        observation = activity_projection(config, _activity_origin(data, ready), ready.get("cards", []),
-                                          ready.get("db_id"), _activity_digest(config))
+        # A settings-only handoff can retain semantically valid prepared cards.
+        # Keep their producer's identity, not the successor process generation.
+        # Old current-format packets can derive an origin until that first
+        # settings rotation freezes it; explicit legacy adoption retires them.
+        origin = ready.get("activity_origin", _activity_origin(data, ready))
+        observation = activity_projection(config, origin, ready.get("cards", []),
+                                          ready.get("db_id"), ready.get("selection_digest", _activity_digest(config)))
         from hooks import _pack_async_delivery
         cards = []
         seen = _emitted_keys(data["emitted"])
@@ -613,7 +688,7 @@ def close_turn(config: dict[str, Any], session_id: str, turn_id: str) -> None:
         return
     def close(data):
         active = data["active"]
-        ledger = data["_accounting"]
+        ledger = data["_store"]
         # Idle retirement discards delivery state, not the latest observed user
         # identity. An explicit matching Stop may still close that exact packet.
         latest = ledger.latest_user(turn_id)
@@ -824,8 +899,8 @@ def _match_routing(config, cue, runtime, reserve, account):
         settled = account(result)
     except Exception:
         settled = False
-    if not settled or (result.get("provider_attempt") and _usage(result) is None):
-        return {**baseline, "mode": "usage_unresolved", "stop": True}
+    if not settled:
+        return {**baseline, "mode": "claim_unresolved", "stop": True}
     routed = result.get("routing")
     if result.get("reason") not in ("matched", "neutral") or not isinstance(routed, routing_contract.Result):
         return {**baseline, "mode": "matching_refused"}
@@ -1151,36 +1226,9 @@ def _selection_diagnostic(result, origin, publish_current):
         return {**record, "omitted": "invalid_diagnostic"}
 
 
-def _usage(result: dict[str, Any]) -> tuple[int, int] | None:
-    value = result.get("usage")
-    if not isinstance(value, dict):
-        return None
-    in_tokens, out_tokens = value.get("input_tokens"), value.get("output_tokens")
-    if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 1_000_000 for v in (in_tokens, out_tokens)):
-        return None
-    return in_tokens, out_tokens
-
-
-def _recording_reserve(config, session_id, key, packet=None, runtime=None):
-    owner = None
-    def reserve(data):
-        nonlocal owner
-        ledger = data["_accounting"]
-        if packet is not None:
-            owner, _ = ledger.bind("turn_end", packet.get("turn"), packet.get("request"), publish_end=False)
-        else:
-            owner = ledger.latest_end()
-        if runtime is not None and not runtime.accepts(owner):
-            return False, False
-        admitted = ledger.reserve(owner, "recording:" + key, {"recording": key}, resolve(config), stage="recording")
-        return admitted, admitted
-    ok, value = _state(config, session_id, reserve, create=False)
-    return bool(ok and value and (runtime is None or runtime.bind(owner)))
-
-
 def _recording_account(config, session_id, key, result):
     def account(data):
-        settled = data["_accounting"].settle("recording:" + key, result)
+        settled = data["_store"].settle("recording:" + key, result)
         return settled, settled
     ok, settled = _state(config, session_id, account, create=False, allow_stale=True)
     return bool(ok and settled)
@@ -1188,18 +1236,45 @@ def _recording_account(config, session_id, key, result):
 
 def _stewardship_matches(config, session_id, data, expected=None):
     current = (data["generation"], data["context_generation"], data["epoch"], data["fence"],
-               data["_accounting"].latest_end())
+               data["_store"].latest_end())
     return (expected is None or current == expected) and _fence(config, session_id) == data["fence"]
 
 
+def _maintenance_current(config):
+    """Recall continuity does not preserve a revoked maintenance grant."""
+    from background_config import current_config, checked_targets
+    from background_policy import capture_contract, maintenance_contract
+    try:
+        current = current_config(config)
+        previous_targets, targets = checked_targets(config), checked_targets(current)
+        return all(contract(config, previous_targets) == contract(current, targets)
+                   for contract in (capture_contract, maintenance_contract))
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def _capture_current(config):
+    """Optional reader-side native writes retain the explicit recording grant."""
+    from background_config import current_config, checked_targets
+    from background_policy import capture_contract
+    try:
+        current = current_config(config)
+        return (capture_contract(config, checked_targets(config))
+                == capture_contract(current, checked_targets(current)))
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def _stewardship_snapshot(config, session_id):
+    if not _maintenance_current(config):
+        return None
     def snapshot(data):
         if (data.get("pending") is not None or data.get("inflight") is not None
                 or data.get("reservation") is not None
                 or not _stewardship_matches(config, session_id, data)):
             return None, False
         return (data["generation"], data["context_generation"], data["epoch"], data["fence"],
-                data["_accounting"].latest_end()), False
+                data["_store"].latest_end()), False
     ok, value = _state(config, session_id, snapshot, create=False)
     return value if ok else None
 
@@ -1210,29 +1285,21 @@ def _stewardship_idle(config, session_id, expected=None):
     return current is not None and (expected is None or current == expected)
 
 
-def _stewardship_reserve(config, session_id, key, expected=None, runtime=None):
-    owner = None
+def _stewardship_reserve(config, session_id, key, expected=None):
+    if not _maintenance_current(config):
+        return False
     def reserve(data):
-        nonlocal owner
-        budget = resolve(config)
         if (data.get("pending") is not None or data.get("inflight") is not None
                 or data.get("reservation") is not None
                 or not _stewardship_matches(config, session_id, data, expected)):
             return False, False
-        ledger = data["_accounting"]
-        owner = ledger.latest_end()
-        if runtime is not None and not runtime.accepts(owner):
-            return False, False
-        usage = ledger.usage(owner)
-        if (usage is None
-                or usage["input_tokens"] + budget.stewardship_prompt_bytes > budget.input_tokens - budget.selector_room_input_tokens
-                or usage["output_tokens"] + budget.stewardship_answer_bytes > budget.output_tokens - budget.selector_room_output_tokens):
-            return False, False
-        admitted = ledger.reserve(owner, "recording:" + key, {"recording": key}, budget,
-                                  stage="stewardship", calls=2)
+        store = data["_store"]
+        owner = store.latest_end()
+        admitted = store.reserve(owner, "recording:" + key, {"recording": key},
+                                 stage="stewardship")
         return admitted, admitted
     ok, admitted = _state(config, session_id, reserve, create=False)
-    return bool(ok and admitted and (runtime is None or runtime.bind(owner)))
+    return bool(ok and admitted)
 
 
 def _registry_read_start(config, session_id):
@@ -1278,39 +1345,14 @@ def _maintenance_config(config, session_id):
         return None
 
 
-class _PacketRuntime:
-    """Reuse a healthy assessor; a poisoned one may resume only a new packet."""
-    def __init__(self, factory, config, scratch):
-        self.factory, self.config, self.scratch = factory, config, scratch
-        self.runtime = factory(config, scratch)
-        self.packet = None
-
-    def accepts(self, packet):
-        return packet is not None and (not getattr(self.runtime, "_halted", False) or packet != self.packet)
-
-    def bind(self, packet):
-        if not self.accepts(packet):
-            return False
-        if getattr(self.runtime, "_halted", False):
-            self.runtime.close()
-            self.runtime = self.factory(self.config, self.scratch)
-        self.packet = packet
-        return True
-
-    def close(self):
-        self.runtime.close()
-
-    def __getattr__(self, name):
-        return getattr(self.runtime, name)
-
 
 def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle_seconds: float = IDLE_SECONDS) -> None:
     """Worker loop. Tests inject a fake runtime; production imports it lazily."""
     if not isinstance(session_id, str) or not ID.fullmatch(session_id):
         return
-    # Migrate (if necessary) before taking our long-lived worker lease. The
-    # migration itself holds that lease through publication; taking it twice
-    # would self-deadlock/refuse on flock hosts. No recovery runs in this pass.
+    # Ordinary startup only opens the independently versioned session store.
+    # Legacy state requires explicit adoption; a worker never resets or converts
+    # its own durable history while starting.
     admitted, _ = _state(config, session_id, lambda data: (None, False), create=False,
                          lock_timeout=STATE_LOCK_SECONDS)
     if not admitted:
@@ -1362,9 +1404,9 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                     return "rotated", False
                 if data.get("reservation") is not None or data.get("inflight") is not None:
                     # This process owns the worker lease; only here may a prior
-                    # unresolved reservation be abandoned. Charge its packet,
-                    # never whichever turn happens to be active now.
-                    data["_accounting"].abandon()
+                    # unresolved claim be marked uncertain. Keep its original
+                    # event identity; missing usage never blocks later events.
+                    data["_store"].abandon()
                     if data.get("pending") == data.get("inflight"):
                         data["pending"] = None
                     data["reservation"] = None
@@ -1404,6 +1446,10 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                         emitted, marker), True
             ok, job = _state(config, session_id, take, create=False, lock_timeout=STATE_LOCK_SECONDS)
             if not ok:
+                current = _refresh_runtime_config(config)
+                if current is not None:
+                    config = current
+                    continue
                 break
             if job == "rotated":
                 generation_retirement = True
@@ -1415,11 +1461,8 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                     if recording_jobs.has_work(config, session_id):
                         if runtime is None:
                             scratch = _directory(config) / ("scratch-" + hashlib.sha256(session_id.encode()).hexdigest()[:16])
-                            runtime = _PacketRuntime(runtime_factory, config, scratch)
-                        worked = recording_jobs.step(config, session_id, runtime,
-                            lambda key: _recording_reserve(config, session_id, key),
-                            lambda key, result: _recording_account(config, session_id, key, result),
-                            reserve_packet=lambda key, packet: _recording_reserve(config, session_id, key, packet, runtime))
+                            runtime = runtime_factory(config, scratch)
+                        worked = recording_jobs.step(config, session_id, runtime)
                         if worked:
                             last_activity = time.monotonic()
                         if job == "end" and recording_jobs.has_work(config, session_id):
@@ -1433,11 +1476,11 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                     if maintenance_config is not None and stewardship.enabled(maintenance_config) and maintenance_fence is not None:
                         if runtime is None:
                             scratch = _directory(config) / ("scratch-" + hashlib.sha256(session_id.encode()).hexdigest()[:16])
-                            runtime = _PacketRuntime(runtime_factory, config, scratch)
+                            runtime = runtime_factory(config, scratch)
                         # Opportunistic existing lifecycle only; no daemon and
                         # maintenance does not extend the worker's idle lifetime.
                         stewardship.step(maintenance_config, session_id, runtime,
-                            lambda key: _stewardship_reserve(config, session_id, key, maintenance_fence, runtime),
+                            lambda key: _stewardship_reserve(config, session_id, key, maintenance_fence),
                             lambda key, result: _recording_account(config, session_id, key, result),
                             allowed=lambda: _stewardship_idle(config, session_id, maintenance_fence))
                 if job == "end":
@@ -1455,7 +1498,7 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                 runtime = None
             if runtime is None:
                 scratch = _directory(config) / ("scratch-" + hashlib.sha256(session_id.encode()).hexdigest()[:16])
-                runtime = _PacketRuntime(runtime_factory, config, scratch)
+                runtime = runtime_factory(config, scratch)
                 runtime_context = context_generation
             call_ids = {stage: secrets.token_hex(24) for stage in ("selector", "routing")}
             def reserve(*, stage="selector"):
@@ -1470,21 +1513,15 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                             or data.get("pending") is not None or data.get("reservation") is not None
                             or data.get("fence") != marker or _fence(config, session_id) != marker):
                         return False, False
-                    budget = resolve(config)
                     payload = {"routing": pending, "generation": generation} if matching else pending
                     owner = _packet(data, pending)
-                    if not runtime.accepts(owner):
-                        return False, False
-                    admitted = data["_accounting"].reserve(owner, call_ids[stage], payload, budget,
-                        stage=stage, calls=2 if matching else 1,
-                        input_room=budget.selector_room_input_tokens if matching else 0,
-                        output_room=budget.selector_room_output_tokens if matching else 0)
+                    admitted = data["_store"].reserve(owner, call_ids[stage], payload, stage=stage)
                     return admitted, admitted
                 ok, admitted = _state(config, session_id, admit, create=False)
-                return bool(ok and admitted and runtime.bind(owner))
+                return bool(ok and admitted)
             def account_routing(result):
                 def settle(data):
-                    settled = data["_accounting"].settle(call_ids["routing"], result)
+                    settled = data["_store"].settle(call_ids["routing"], result)
                     if settled and data.get("generation") != generation and data.get("inflight") == pending:
                         data["inflight"] = None
                     return settled, settled
@@ -1504,14 +1541,15 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
             except Exception:
                 result = {"outcome": "unavailable", "cards": [], "provider_attempt": False}
             selection_at = int(time.time())
-            usage = _usage(result) if result.get("provider_attempt") else None
             def settle_selector(data):
-                settled = data["_accounting"].settle(call_ids["selector"], result)
+                settled = data["_store"].settle(call_ids["selector"], result)
                 if settled and data.get("generation") != generation and data.get("inflight") == pending:
                     data["inflight"] = None
-                return settled and usage is not None, settled
+                return settled, settled
             settled_ok, settled = _state(config, session_id, settle_selector, create=False, allow_stale=True)
             def concern_current():
+                if not _capture_current(config):
+                    return False
                 def check(data):
                     active = data.get("active")
                     return (data["generation"] == generation and data.get("inflight") == pending
@@ -1584,7 +1622,7 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                               **pending, "fence": marker}
                     data["last_selection"] = _selection_diagnostic(result, origin, publish_current)
                     changed = True
-                selected = result.get("outcome") == "selected" and usage is not None
+                selected = result.get("outcome") == "selected" and settled_ok and settled
                 partial = _partial_coverage(result.get("read_coverage"))
                 if publish_current and (selected or partial):
                     # Native failure/omission may have no candidates and need no
@@ -1597,6 +1635,8 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                                 and len({(card.get("db_id"), card["id"]) for card in cards}) == len(cards)):
                             db_id = result.get("db_id")
                             data["ready"] = {**pending, "cards": cards, "fence": marker,
+                                             "activity_origin": _activity_origin(data, pending),
+                                             "selection_digest": _activity_digest(config),
                                              "concerns": result.get("concerns", []) if cards else [],
                                              **({"read_coverage": result["read_coverage"]} if "read_coverage" in result else {}),
                                              **({"db_id": db_id} if isinstance(db_id, str)
@@ -1655,7 +1695,7 @@ def serve(config: dict[str, Any], session_id: str, *, runtime_factory=None, idle
                 return None, True
             return None, False
         try:
-            retired, _ = _state(config, session_id, exited, create=False,
+            retired, _ = _state(config, session_id, exited, create=False, allow_stale=True,
                                 lock_timeout=STATE_LOCK_SECONDS)
         finally:
             # Busy/invalid state cannot justify a wake, but cannot retain leases.

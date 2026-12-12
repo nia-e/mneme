@@ -1,14 +1,17 @@
 """Native hook wire adapter and durable admission; no providers or live owners."""
+from contextlib import closing
 import copy
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+import background_state
 import hooks
 import registry_runtime
 import store_registry as registry
@@ -92,8 +95,9 @@ class NativeHookConfigTests(unittest.TestCase):
         value["active"][0]["store"]["capture"]["intent"] = "collaboration-preferences"
         self.selected = registry.NativeSelection(value, self.value["memory_config"], self.value["native_cli"])
         config = self.load()
-        job = {"destination": "named", "proposal_kind": "lesson", "db_id": DB,
+        job = {"destination": "named", "proposal_kind": "lesson", "db_id": DB, "phase": "frozen",
                "frozen_selection": copy.deepcopy(config["frozen_selection"]),
+               "store_target": TargetPolicy.from_selected(self.selected.named("named"), self.selected).canonical(),
                "tagging_enabled": True, "root_user_ref_json": "{\"ordinal\":0}",
                "payload": {"summary": "User prefers brief answers.",
                            "body": "The user explicitly asked for brief answers across projects.",
@@ -108,14 +112,14 @@ class NativeHookConfigTests(unittest.TestCase):
             changed["active"][0]["store"]["capture"]["intent"] = "ordinary"
             changed["digest"] = "c" * 64
             self.selected = registry.NativeSelection(changed, self.value["memory_config"], self.value["native_cli"])
-            with self.assertRaisesRegex(ValueError, "configuration changed"):
+            with self.assertRaisesRegex(ValueError, "background_configuration_unavailable_or_changed"):
                 registry_recording.validate_payload(config, job)
             # Reloading new authority does not silently rebind the frozen job.
             with self.assertRaisesRegex(ValueError, "registry_recording_policy_changed"):
                 registry_recording.validate_payload(self.load(), job)
         self.assertEqual(job, original)
 
-    def test_native_cross_workspace_job_fence_does_not_reset_paid_accounting(self):
+    def test_native_cross_workspace_job_fence_does_not_reset_call_history(self):
         import reader_worker
         import registry_recording
         value = copy.deepcopy(self.raw_snapshot)
@@ -126,8 +130,9 @@ class NativeHookConfigTests(unittest.TestCase):
         self.assertEqual((policy.kinds, policy.evidence_kinds, policy.required_tags,
                           policy.allow_associations, policy.max_summary_bytes, policy.max_body_bytes),
                          (registry.KINDS, registry.EVIDENCE_KINDS, (), True, 512, 2048))
-        job = {"destination": "named", "proposal_kind": "episode", "db_id": DB,
+        job = {"destination": "named", "proposal_kind": "episode", "db_id": DB, "phase": "frozen",
                "frozen_selection": copy.deepcopy(config["frozen_selection"]), "tagging_enabled": True,
+               "store_target": TargetPolicy.from_selected(self.selected.named("named"), self.selected).canonical(),
                "payload": {"summary": "The experiment found a bounded failure.",
                            "body": "The tool reported failure under the tested conditions.", "tags": []},
                "citations": [{"kind": "tool_result", "source_ref_json": '{"ordinal":2}',
@@ -139,14 +144,14 @@ class NativeHookConfigTests(unittest.TestCase):
             ledger = hooks._state_path(self.root / "state", "session-1")
             old_ledger = ledger.read_bytes()
             def paid_original_intent(data):
-                accounting = data["_accounting"]
-                packet, _ = accounting.bind("user_message", "original-intent",
+                store = data["_store"]
+                packet, _ = store.bind("user_message", "original-intent",
                     hashlib.sha256(b"original intent").hexdigest())
                 for index in range(3):
                     call = f"fixture-original-intent-{index}"
-                    self.assertTrue(accounting.reserve(packet, call, {"paid": "original-intent"}, reader_worker.resolve(config)))
+                    self.assertTrue(store.reserve(packet, call, {"paid": "original-intent"}))
                     if index < 2:
-                        self.assertTrue(accounting.settle(call, {"provider_attempt": index == 0,
+                        self.assertTrue(store.settle(call, {"provider_attempt": index == 0,
                             "usage": {"input_tokens": 21, "output_tokens": 4}}))
                 return None, True
             ok, _ = reader_worker._state(config, "session-1", paid_original_intent)
@@ -156,7 +161,7 @@ class NativeHookConfigTests(unittest.TestCase):
             changed["active"][0]["store"]["capture"]["intent"] = "ordinary"
             changed["digest"] = "c" * 64
             self.selected = registry.NativeSelection(changed, self.value["memory_config"], self.value["native_cli"])
-            with self.assertRaisesRegex(ValueError, "configuration changed"):
+            with self.assertRaisesRegex(ValueError, "background_configuration_unavailable_or_changed"):
                 registry_recording.validate_payload(config, job)
             fresh = self.load()
             with self.assertRaisesRegex(ValueError, "registry_recording_policy_changed"):
@@ -166,10 +171,10 @@ class NativeHookConfigTests(unittest.TestCase):
             old = json.loads(old_ledger)
             self.assertEqual({k: v for k, v in rebound.items() if k != "registry_binding"},
                              {k: v for k, v in old.items() if k != "registry_binding"})
-            # Even the worker's lower-level config refresh retains already-paid
-            # usage and reservation identity; a new intent is not a fresh budget.
+            # Even the worker's lower-level config refresh retains observed
+            # usage and reservation identity; a new intent cannot replay a call.
             self.assertTrue(reader_worker._state(fresh, "session-1", lambda data: (None, False))[0])
-            data = json.loads(reader_worker._paths(fresh, "session-1")[0].read_text())
+            data = background_state.read_reader(fresh, "session-1")
             self.assertEqual((data["attempts"], data["input_tokens"], data["output_tokens"]), (3, 21, 4))
             self.assertEqual(data["reservation"], {"paid": "original-intent"})
         self.assertEqual(job, original)
@@ -237,41 +242,58 @@ class NativeHookConfigTests(unittest.TestCase):
         state["turns"] = {"old-turn": {"at": 0, "checkpoint": {"outcome": "none", "ids": []}}}
         state["context_epoch"] = 9
         path.write_text(json.dumps(state))
-        reader_path, _ = reader_worker._paths(config, event["session_id"])
-        reader_path.parent.mkdir(parents=True, exist_ok=True)
-        reader = reader_worker._new()
-        reader.update(attempts=4, input_tokens=91, output_tokens=23, unknown_usage=True,
-                      reservation={"old": "paid-intent"}, inflight={"old": "request"})
-        reader_path.write_text(json.dumps(reader))
+        with background_state.transaction(config, event["session_id"], create=True) as store:
+            reader = store.load_reader(default=reader_worker._new(config))
+            reader["inflight"] = {"old": "request"}
+            store.save_reader(reader)
+            packet, _ = store.bind("user_message", "old-turn", hashlib.sha256(b"old request").hexdigest())
+            for index in range(4):
+                call = f"retained-call-{index}"
+                self.assertTrue(store.reserve(packet, call, {"old": "paid-intent"}))
+                if index < 3:
+                    self.assertTrue(store.settle(call, {"provider_attempt": index != 2,
+                        "usage": {"input_tokens": 91, "output_tokens": 23} if index == 0 else None}))
+        reader = background_state.read_reader(config, event["session_id"])
+        self.assertEqual((reader["attempts"], reader["input_tokens"], reader["output_tokens"],
+                          reader["unknown_usage"], reader["reservation"]),
+                         (4, 91, 23, True, {"old": "paid-intent"}))
         raw = copy.deepcopy(self.raw_snapshot)
         raw["digest"] = "c" * 64
         self.selected = registry.NativeSelection(raw, self.value["memory_config"], self.value["native_cli"], str(self.root))
-        return self.load(), event, path, reader_path
+        return self.load(), event, path, background_state.paths(config, event["session_id"]).database
 
-    def test_native_rebind_changes_only_binding_not_history_accounting_or_recording(self):
+    def background_bytes(self, config, session):
+        selected = background_state.paths(config, session)
+        paths = [selected.reader, selected.recording, selected.database, selected.initializing]
+        paths += [Path(str(selected.database) + suffix) for suffix in ("-journal", "-wal", "-shm")]
+        return {str(path): path.read_bytes() for path in paths if path.exists()}
+
+    def test_native_rebind_changes_only_binding_not_history_usage_or_recording(self):
         import recording_jobs
-        config, event, path, reader_path = self.recovery_fixture()
+        config, event, path, database = self.recovery_fixture()
         old_main = json.loads(path.read_bytes())
-        reader_before = reader_path.read_bytes()
-        recording = recording_jobs._path(config, event["session_id"])
-        recording.parent.mkdir(parents=True, exist_ok=True)
-        recording.write_text(json.dumps({**recording_jobs._new(event["session_id"]),
-                                         "watermark": 1234, "usage_unknown": True}))
-        record_before = recording.read_bytes()
+        with background_state.transaction(config, event["session_id"]) as store:
+            recording = store.load_recording(default=recording_jobs._new(event["session_id"]))
+            recording.update(watermark=1234, usage_unknown=True)
+            store.save_recording(recording)
+        background_before = self.background_bytes(config, event["session_id"])
         with patch("reader_worker.host_process.spawn", side_effect=AssertionError("worker launched")):
             result = registry_runtime.admit_session(config, event)
         self.assertEqual(result["outcome"], "rebound")
         current = json.loads(path.read_bytes())
-        self.assertEqual(current, {**old_main, "registry_binding": {
-            "selection": self.selected.digest, "hook_config": str(self.path)}})
-        self.assertEqual(reader_path.read_bytes(), reader_before)
-        self.assertEqual(recording.read_bytes(), record_before)
+        self.assertEqual(current, {**old_main, "registry_binding": {"selection": self.selected.digest}})
+        self.assertEqual(self.background_bytes(config, event["session_id"]), background_before)
+        with background_state.inspect_session(config, event["session_id"]) as store:
+            self.assertEqual(store.load_recording()["watermark"], 1234)
+            self.assertEqual(store.db.execute("SELECT count(*) FROM calls").fetchone()[0], 4)
         self.assertEqual(registry_runtime.admit_session(config, event)["outcome"], "unchanged")
 
     def test_native_rebind_defers_held_worker_lease_and_retries_without_reset(self):
         import host_files
-        config, event, path, reader_path = self.recovery_fixture()
-        before = path.read_bytes(), reader_path.read_bytes()
+        import reader_worker
+        config, event, path, database = self.recovery_fixture()
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+        reader_path, _ = reader_worker._paths(config, event["session_id"])
         fd = host_files.open_regular(reader_path.with_suffix(".worker.lock"), os.O_CREAT | os.O_RDWR)
         try:
             host_files.lock_file(fd, blocking=False)
@@ -279,37 +301,91 @@ class NativeHookConfigTests(unittest.TestCase):
                 registry_runtime.admit_session(config, event)
         finally:
             os.close(fd)
-        self.assertEqual((path.read_bytes(), reader_path.read_bytes()), before)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
         self.assertEqual(registry_runtime.admit_session(config, event)["outcome"], "rebound")
 
     def test_native_rebind_defers_spawned_child_before_worker_lease(self):
-        config, event, path, reader_path = self.recovery_fixture()
-        reader = json.loads(reader_path.read_bytes())
-        reader["worker_pid"] = os.getpid()
-        reader_path.write_text(json.dumps(reader))
-        before = path.read_bytes(), reader_path.read_bytes()
+        config, event, path, database = self.recovery_fixture()
+        with background_state.transaction(config, event["session_id"]) as store:
+            reader = store.load_reader()
+            reader["worker_pid"] = os.getpid()
+            store.save_reader(reader)
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
         with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "previous memory worker"):
             registry_runtime.admit_session(config, event)
-        self.assertEqual((path.read_bytes(), reader_path.read_bytes()), before)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+
+    def test_native_rebind_refuses_malformed_worker_liveness_without_reset(self):
+        config, event, path, database = self.recovery_fixture()
+        for malformed in ("oversized_pid", "missing_identity"):
+            with self.subTest(malformed=malformed):
+                with background_state.transaction(config, event["session_id"]) as store:
+                    reader = store.load_reader()
+                    reader.update(worker_pid=None, worker_identity=None)
+                    if malformed == "oversized_pid":
+                        reader["worker_pid"] = 0x1_0000_0000
+                    else:
+                        reader.pop("worker_identity")
+                    store.save_reader(reader)
+                before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+                with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "retained session state"):
+                    registry_runtime.admit_session(config, event)
+                self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
 
     def test_native_background_cannot_rebind_session(self):
-        config, event, path, reader_path = self.recovery_fixture()
-        before = path.read_bytes(), reader_path.read_bytes()
+        config, event, path, database = self.recovery_fixture()
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
         with self.assertRaises(registry_runtime.SessionAdmissionError):
             registry_runtime.admit_session(config, event, background=True)
-        self.assertEqual((path.read_bytes(), reader_path.read_bytes()), before)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+
+    def test_native_background_cannot_add_missing_workspace_for_matching_binding(self):
+        config, event, path, database = self.recovery_fixture()
+        main = json.loads(path.read_bytes())
+        main["registry_binding"] = {"selection": self.selected.digest}
+        main.pop("registry_workspace")
+        path.write_text(json.dumps(main))
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+        with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "verified workspace binding"):
+            registry_runtime.admit_session(config, event, background=True)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+
+    def test_native_adapter_relocation_preserves_matching_binding_and_session_history(self):
+        import reader_worker
+        config, event, path, database = self.recovery_fixture()
+        registry_runtime.admit_session(config, event)
+        self.assertTrue(reader_worker._state(config, event["session_id"], lambda data: (None, False))[0])
+        original_adapter = self.path
+        for retained_path in (False, True):
+            with self.subTest(retained_path=retained_path):
+                main = json.loads(path.read_bytes())
+                if retained_path:
+                    main["registry_binding"]["hook_config"] = str(original_adapter)
+                    path.write_text(json.dumps(main))
+                before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+                old_reader = background_state.read_reader(config, event["session_id"])
+                self.path = self.root / ("relocated-retained.json" if retained_path else "relocated.json")
+                self.write()
+                original_adapter.unlink(missing_ok=True)
+                relocated = self.load()
+                self.assertEqual(registry_runtime.admit_session(relocated, event)["outcome"], "unchanged")
+                self.assertTrue(registry_runtime.reader_session_current(relocated, event["session_id"]))
+                self.assertTrue(reader_worker._state(relocated, event["session_id"], lambda data: (None, False))[0])
+                self.assertEqual(background_state.read_reader(relocated, event["session_id"]), old_reader)
+                self.assertEqual((path.read_bytes(), self.background_bytes(relocated, event["session_id"])), before)
+                config = relocated
 
     def test_native_legacy_workspace_recovery_requires_explicit_exact_preimage(self):
-        config, event, path, reader_path = self.recovery_fixture()
+        config, event, path, database = self.recovery_fixture()
         main = json.loads(path.read_bytes())
         main.pop("registry_workspace")
         path.write_text(json.dumps(main))
-        before = path.read_bytes(), reader_path.read_bytes()
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
         with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "verified workspace binding"):
             registry_runtime.admit_session(config, event)
         with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "changed again"):
             registry_runtime.recover_session(config, event, expected_state_sha256="f" * 64)
-        self.assertEqual((path.read_bytes(), reader_path.read_bytes()), before)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
         result = registry_runtime.recover_session(config, event,
             expected_state_sha256=hashlib.sha256(before[0]).hexdigest())
         self.assertEqual(result["outcome"], "rebound")
@@ -317,7 +393,7 @@ class NativeHookConfigTests(unittest.TestCase):
         self.assertEqual(current["turns"], main["turns"])
         self.assertEqual(current["context_epoch"], main["context_epoch"])
         self.assertEqual(current["registry_workspace"], str(self.root))
-        self.assertEqual(reader_path.read_bytes(), before[1])
+        self.assertEqual(self.background_bytes(config, event["session_id"]), before[1])
 
     def test_native_existing_matching_binding_gains_workspace_without_pruning(self):
         config = self.load()
@@ -332,7 +408,7 @@ class NativeHookConfigTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_bytes()), {**old, "registry_workspace": str(self.root)})
 
     def test_native_recovery_never_changes_known_workspace_or_corrupt_reader(self):
-        config, event, path, reader_path = self.recovery_fixture()
+        config, event, path, database = self.recovery_fixture()
         main = json.loads(path.read_bytes())
         main["registry_workspace"] = str(self.root / "different-workspace")
         path.write_text(json.dumps(main))
@@ -342,14 +418,58 @@ class NativeHookConfigTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         main["registry_workspace"] = str(self.root)
         path.write_text(json.dumps(main))
-        reader_path.write_text('{"schema":"future"}')
-        before = path.read_bytes(), reader_path.read_bytes()
+        with background_state.transaction(config, event["session_id"]) as store:
+            reader = store.load_reader()
+            reader.pop("generation")
+            store.save_reader(reader)
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
         with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "retained session state"):
             registry_runtime.admit_session(config, event)
-        self.assertEqual((path.read_bytes(), reader_path.read_bytes()), before)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+
+    def test_native_rebind_refuses_missing_database_or_torn_markers_without_reset(self):
+        config, event, path, database = self.recovery_fixture()
+        selected = background_state.paths(config, event["session_id"])
+        original = self.background_bytes(config, event["session_id"])
+        for missing in (database, selected.reader, selected.recording):
+            with self.subTest(missing=missing.name):
+                missing.unlink()
+                before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+                with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "retained session state"):
+                    registry_runtime.admit_session(config, event)
+                self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+                missing.write_bytes(original[str(missing)])
+        changed = json.loads(selected.recording.read_bytes())
+        changed["identity"] = "f" * 32
+        selected.recording.write_text(json.dumps(changed))
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+        with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "retained session state"):
+            registry_runtime.admit_session(config, event)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
+
+    def test_native_rebind_preserves_future_sqlite_fields_rows_and_tables(self):
+        config, event, path, database = self.recovery_fixture()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("ALTER TABLE control ADD COLUMN future_annotation TEXT")
+            connection.execute("UPDATE control SET future_annotation='retained' WHERE kind='reader'")
+            connection.execute("INSERT INTO control(kind,payload_version,payload) VALUES('future',42,'{}')")
+            connection.execute("CREATE TABLE future_state(key TEXT PRIMARY KEY, payload BLOB)")
+            connection.execute("INSERT INTO future_state VALUES('retained',X'0001FF')")
+        before = self.background_bytes(config, event["session_id"])
+        self.assertEqual(registry_runtime.admit_session(config, event)["outcome"], "rebound")
+        self.assertEqual(self.background_bytes(config, event["session_id"]), before)
+
+    def test_native_rebind_refuses_unknown_sqlite_format_without_rewriting_it(self):
+        config, event, path, database = self.recovery_fixture()
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("UPDATE meta SET schema='mneme.background-session.future'")
+        before = path.read_bytes(), self.background_bytes(config, event["session_id"])
+        with self.assertRaisesRegex(registry_runtime.SessionAdmissionError, "retained session state"):
+            registry_runtime.admit_session(config, event)
+        self.assertEqual((path.read_bytes(), self.background_bytes(config, event["session_id"])), before)
 
     def test_native_recovery_warning_is_specific_and_never_emitted_on_tool_boundaries(self):
-        config, event, path, reader_path = self.recovery_fixture()
+        config, event, path, database = self.recovery_fixture()
         main = json.loads(path.read_bytes())
         main.pop("registry_workspace")
         path.write_text(json.dumps(main))
@@ -452,8 +572,9 @@ class NativeHookConfigTests(unittest.TestCase):
             with self.subTest(recall=recall, record=record, maintenance=maintenance):
                 self.selected = registry.NativeSelection(snapshot(self.root, recall=recall, record=record, maintenance=maintenance),
                                                         self.value["memory_config"], self.value["native_cli"])
+                self.value["state_dir"] = str(self.root / f"state-{recall}-{record}-{maintenance}")
+                self.write()
                 config = self.load()
-                config["state_dir"] = self.root / f"state-{recall}-{record}-{maintenance}"
                 event = {"hook_event_name": "UserPromptSubmit", "cwd": str(self.root), "session_id": "session-1",
                          "turn_id": "turn-1", "prompt": "Substantive prompt for independently selected native background roles"}
                 outcome = reader_worker.notice(config, event, True)

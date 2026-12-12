@@ -8,6 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import background_state
 import hooks
 import hook_recall
 import reader_contract
@@ -59,6 +60,17 @@ class NamedReaderTests(unittest.TestCase):
         self.config["frozen_selection"] = selected.to_dict()
         self.config.pop("_reader_config_pin", None)
         return selected
+
+    def load_worker_config(self):
+        """Real v12 loader for stateful workers; no owner contact or fallback."""
+        path = self.root / "hooks.json"
+        path.write_text(json.dumps({"schema": hooks.CONFIG_SCHEMA_V12,
+            "state_dir": str(self.config["state_dir"]), "store_registry": str(self.path),
+            "memory_scope": "registry", "memory_mode": "async", "recording_mode": "automatic",
+            "reader_model": "gpt-6.1-sol", "librarian_effort": "medium", "reader_codex": "codex"}))
+        self.config = hooks._config(path, cwd=self.cwd, workspace_binding={
+            "workspace_root": str(self.cwd), "workspace_origin": str(self.cwd)})
+        return self.config
 
     def select(self, dialogue, cards, **kwargs):
         self.calls.append((dialogue, deepcopy(cards), deepcopy(kwargs)))
@@ -250,6 +262,7 @@ class NamedReaderTests(unittest.TestCase):
         self.assertEqual(result["usage"], {"input_tokens": 12, "output_tokens": 3})
 
     def test_durable_fair_read_and_maintenance_cursors_share_one_session(self):
+        self.load_worker_config()
         reader_worker.notice(self.config, {"session_id": "s", "turn_id": "t", "prompt": "Investigate owner sequencing"}, True)
         names = [reader_worker._registry_read_start(self.config, "s") for _ in range(4)]
         self.assertEqual(names, [e["name"] for e in self.entries] + [self.entries[0]["name"]])
@@ -260,28 +273,48 @@ class NamedReaderTests(unittest.TestCase):
                          [self.entries[i]["name"] for i in (0, 2, 0)])
         self.assertTrue(all(c["state_dir"] == self.config["state_dir"] for c in projected))
 
-    def test_same_session_config_change_preserves_spending_and_cursors(self):
+    def test_same_session_semantic_change_preserves_usage_calls_replay_and_cursors(self):
+        self.load_worker_config()
+        original_config = deepcopy(self.config)
         event = {"session_id": "s", "turn_id": "t", "prompt": "Investigate owner configuration"}
-        reader_worker.notice(self.config, event, True)
-        def paid_original_packet(data):
-            accounting = data["_accounting"]
-            packet = reader_worker._packet(data, data["active"])
+        self.assertEqual(reader_worker.notice(self.config, event, True)["outcome"], "queued")
+        def paid_original_event(data):
+            store = data["_store"]
+            source = reader_worker._packet(data, data["active"])
             for index in range(3):
-                call = f"fixture-original-packet-{index}"
-                self.assertTrue(accounting.reserve(packet, call, {}, reader_worker.resolve(self.config)))
-                self.assertTrue(accounting.settle(call, {"provider_attempt": index == 0,
+                call = f"fixture-original-event-{index}"
+                self.assertTrue(store.reserve(source, call, {}))
+                self.assertTrue(store.settle(call, {"provider_attempt": index == 0,
                     "usage": {"input_tokens": 123, "output_tokens": 17}}))
             data.update(read_cursor=OWNERS[0], maintenance_cursor=OWNERS[2])
-            return None, True
-        self.assertTrue(reader_worker._state(self.config, "s", paid_original_packet, create=False)[0])
-        self.entries[1]["purpose"] = "Revised description is not a new session allowance."
+            return source, True
+        ok, original_event = reader_worker._state(self.config, "s", paid_original_event, create=False)
+        self.assertTrue(ok)
+        with background_state.inspect_session(self.config, "s") as store:
+            original_row = store.db.execute("SELECT * FROM events WHERE id=?", (original_event,)).fetchone()
+            original_calls = store.db.execute("SELECT * FROM calls ORDER BY id").fetchall()
+        self.entries[1]["purpose"] = "Revised description is not a new source or permission to replay."
         self.freeze()
-        reader_worker.notice(self.config, {**event, "turn_id": "t2"}, True)
-        path, _ = reader_worker._paths(self.config, "s")
-        data = json.loads(path.read_text())
+        self.load_worker_config()
+        self.assertEqual(reader_worker.notice(self.config, {**event, "turn_id": "t2"}, True)["outcome"], "queued")
+        data = background_state.read_reader(self.config, "s")
+        self.assertIsNotNone(data)
         self.assertEqual((data["attempts"], data["input_tokens"], data["output_tokens"]), (3, 123, 17))
         self.assertEqual(data["read_cursor"], OWNERS[0])
         self.assertEqual(data["maintenance_cursor"], OWNERS[2])
+        # Old selected-owner proof may not start inference or displace current
+        # pending work. Fresh policy still recognizes the old source as replay.
+        with patch("hook_recall.collect_reader") as native, patch.object(self, "select") as provider:
+            reader_worker.serve(original_config, "s", runtime_factory=lambda *_: self, idle_seconds=.01)
+        native.assert_not_called()
+        provider.assert_not_called()
+        self.assertEqual(background_state.read_reader(self.config, "s"), data)
+        self.assertEqual(reader_worker.notice(self.config, event, True)["outcome"], "replay")
+        self.assertEqual(background_state.read_reader(self.config, "s")["pending"]["turn"], "t2")
+        with background_state.inspect_session(self.config, "s") as store:
+            self.assertEqual(store.db.execute("SELECT * FROM events WHERE id=?", (original_event,)).fetchone(), original_row)
+            self.assertEqual(store.db.execute("SELECT * FROM calls ORDER BY id").fetchall(), original_calls)
+            self.assertEqual(store.db.execute("SELECT count(*) FROM events").fetchone()[0], 2)
 
     def test_prompt_omission_not_falsely_reported_source_empty(self):
         with patch("registry_reader.prepare", return_value=(None, "prompt_cap")):
@@ -382,6 +415,7 @@ class NamedReaderTests(unittest.TestCase):
 
     def worker_delivery(self):
         from reader_test_support import PublicationHandoff
+        self.load_worker_config()
         event = {"session_id": "s", "turn_id": "t", "prompt": "Investigate across named owners"}
         reader_worker.notice(self.config, event, True)
         def collect(path, cue, root, **kwargs):
@@ -399,8 +433,8 @@ class NamedReaderTests(unittest.TestCase):
             try:
                 handoff.wait()
                 result = reader_worker.consume(self.config, event)
-                path, _ = reader_worker._paths(self.config, "s")
-                state = json.loads(path.read_text())
+                state = background_state.read_reader(self.config, "s")
+                self.assertIsNotNone(state)
             finally:
                 reader_worker.end_session(self.config, "s")
                 handoff.finish()

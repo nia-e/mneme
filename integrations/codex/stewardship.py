@@ -1,11 +1,9 @@
 """Quiet, owner-bound tag maintenance. No hooks, provider retries or graph copies.
 
 The SQLite file is an auxiliary index/intent ledger, not a second memory store.
-One device-local owner lease and UTC-day envelope are shared across sessions;
-callers also reserve and settle their existing session provider allowance.
-Token figures are conservative admission estimates/observations, not a provider
-hard cap: wrapper/reasoning usage can exceed the visible authored byte envelope;
-known overages halt further admission and unknown usage fences the whole epoch.
+One device-local owner lease and durable cadence are shared across sessions.
+Each batch bounds native bytes/time and makes at most one finite model call.
+Daily usage rows are retained telemetry only; missing usage cannot disable work.
 """
 from __future__ import annotations
 
@@ -84,8 +82,8 @@ def _selected_owner(config):
 
 
 def journal_root():
-    # Not state_dir: two configured sessions of the same owner cannot buy two
-    # daily envelopes. The database's canonical identity names this local index.
+    # Not state_dir: sessions of one owner share a lease, work cursor and cadence.
+    # The database's canonical identity names this local index.
     return Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "mneme/codex-stewardship"
 
 
@@ -292,15 +290,15 @@ class Journal:
         self.mark(identifier,fingerprint,guide,reason)
         self.db.execute("UPDATE work SET retry_after=? WHERE id=?",((int(self.now//DAY)+1)*DAY,identifier))
 
-    def recover(self, budget):
-        # Process death after durable reservation means unknown spend. Never
-        # infer a successful retag from matching tags, or replay the old intent.
+    def recover(self):
+        # Process death after a claim means the assessment's result is unknown.
+        # Defer those targets, not independent work. Never infer a successful
+        # retag from matching tags or replay an uncertain native write intent.
         with self.transaction():
             for row in self.db.execute("SELECT * FROM reservations").fetchall():
-                self.db.execute("UPDATE usage SET unknown=1,input=MAX(input,?),output=MAX(output,?) WHERE epoch=?",
-                                (budget.input_tokens,budget.output_tokens,row["epoch"]))
+                self.db.execute("UPDATE usage SET unknown=1 WHERE epoch=?", (row["epoch"],))
                 for target in json.loads(row["targets"]):
-                    self.defer(target["id"],target["content_fingerprint"],row["guide"],"usage_unknown")
+                    self.defer(target["id"],target["content_fingerprint"],row["guide"],"interrupted_assessment")
             self.db.execute("DELETE FROM reservations")
             for row in self.db.execute("SELECT id,fingerprint,guide FROM intents WHERE status='intent'").fetchall():
                 self.defer(row["id"],row["fingerprint"],row["guide"],"write_unknown")
@@ -314,8 +312,8 @@ class Journal:
                     or not work and self.now < float(self.get("next_probe") or 0)):
                 return False
             self.db.execute("INSERT OR IGNORE INTO usage(epoch) VALUES(?)",(epoch,))
-            # Accounting is never erased or refunded. Native work is rate/byte/
-            # time bounded, not rationed by the unrelated paid-model allowance.
+            # Observations are never erased. Native work is rate/byte/time
+            # bounded, not rationed by previous token usage or call counts.
             self.db.execute("UPDATE usage SET native_rounds=native_rounds+1 WHERE epoch=?",(epoch,))
             self.put("next_batch",self.now+budget.native_seconds)
             delay=budget.native_seconds if work else min(IDLE_SECONDS,max(
@@ -324,39 +322,41 @@ class Journal:
             self.put("next_probe",self.now+delay)
         return True
 
-    def reserve(self, targets, guide, budget):
+    def reserve(self, targets, guide):
         epoch = int(self.now // DAY)
         token = secrets.token_hex(16)
         with self.transaction():
-            self.db.execute("INSERT OR IGNORE INTO usage(epoch) VALUES(?)",(epoch,))
-            usage = self.db.execute("SELECT * FROM usage WHERE epoch=?",(epoch,)).fetchone()
-            if (usage["unknown"] or usage["attempts"] >= budget.attempts
-                    or usage["input"] + budget.stewardship_prompt_bytes > budget.input_tokens - budget.selector_room_input_tokens
-                    or usage["output"] + budget.stewardship_answer_bytes > budget.output_tokens - budget.selector_room_output_tokens):
+            # The owner lease serializes batches, and each batch makes one call.
+            # An existing unresolved claim must be recovered before a new one.
+            if self.db.execute("SELECT 1 FROM reservations LIMIT 1").fetchone():
                 return None
+            self.db.execute("INSERT OR IGNORE INTO usage(epoch) VALUES(?)",(epoch,))
             self.db.execute("UPDATE usage SET attempts=attempts+1 WHERE epoch=?",(epoch,))
             # Only finite identity/fingerprint projections survive, not prompts.
             evidence = [{k:t[k] for k in ("id","content_fingerprint")} for t in targets]
-            self.db.execute("INSERT INTO reservations VALUES(?,?,?,?)",(token,epoch,encoded(evidence).decode(),guide))
+            self.db.execute("INSERT INTO reservations(token,epoch,targets,guide) VALUES(?,?,?,?)",
+                            (token,epoch,encoded(evidence).decode(),guide))
         return token
 
-    def settle(self, token, result, budget):
+    def settle(self, token, result):
         row = self.db.execute("SELECT * FROM reservations WHERE token=?",(token,)).fetchone()
         if row is None:
             return False
         usage = result.get("usage")
-        known = (isinstance(usage,dict) and all(type(usage.get(k)) is int and usage[k]>=0 for k in ("input_tokens","output_tokens")))
+        known = (isinstance(usage,dict) and all(type(usage.get(k)) is int and 0<=usage[k]<=1_000_000
+                                              for k in ("input_tokens","output_tokens")))
         attempted = result.get("provider_attempt") is True
         with self.transaction():
             if attempted and not known:
-                self.db.execute("UPDATE usage SET unknown=1,input=MAX(input,?),output=MAX(output,?) WHERE epoch=?",
-                                (budget.input_tokens,budget.output_tokens,row["epoch"]))
+                self.db.execute("UPDATE usage SET unknown=1 WHERE epoch=?",(row["epoch"],))
             elif attempted:
                 self.db.execute("UPDATE usage SET input=input+?,output=output+? WHERE epoch=?",(usage["input_tokens"],usage["output_tokens"],row["epoch"]))
             else:
                 self.db.execute("UPDATE usage SET attempts=MAX(0,attempts-1) WHERE epoch=?",(row["epoch"],))
             self.db.execute("DELETE FROM reservations WHERE token=?",(token,))
-        return not attempted or known
+        # This acknowledges the call's settlement, not the completeness of its
+        # optional usage report. A validated answer remains usable without it.
+        return True
 
     def intent(self, target, guide, tags):
         with self.transaction():
@@ -521,21 +521,21 @@ class NativeOwner:
 def step(config, session_id, runtime, reserve, account, *, allowed=lambda:True):
     """One finite idle batch. Failures are private journal state, never hook text.
 
-    reserve(key)/account(key,result) share the existing foreground session ledger.
+    reserve(key)/account(key,result) share the foreground session's call identity.
     The model sees no tools; only checked native retag is a mutation authority.
     """
     if not enabled(config) or not allowed():
         return False
     try:
         # Freeze policy before opening the journal. Renaming an owner or editing
-        # its purpose never creates a fresh accounting identity or allowance.
+        # its purpose never creates a fresh work cursor or bypasses its cadence.
         selected = _selected_owner(config)
         core_cleanup = _core_cleanup(config)
         budget=resolve(config)
         with NativeOwner(config,budget) as owner, Journal(owner.db_id) as journal, journal.lease():
             if selected is not None and selected.db_id is not None and selected.db_id != owner.db_id:
                 raise ValueError("selected maintenance owner identity changed")
-            journal.recover(budget)
+            journal.recover()
             if not journal.reserve_native(budget):
                 return False
             try:
@@ -614,14 +614,14 @@ def step(config, session_id, runtime, reserve, account, *, allowed=lambda:True):
                 journal.put("last_outcome","scan_only_or_interrupted")
                 return False
             _selected_owner(config)
-            token=journal.reserve(targets,guide,budget)
+            token=journal.reserve(targets,guide)
             if token is None:
-                journal.put("last_outcome","owner_provider_budget")
+                journal.put("last_outcome","owner_assessment_inflight")
                 return False
             key="stewardship:"+token
             if not reserve(key):
-                journal.settle(token,{"provider_attempt":False},budget)
-                journal.put("last_outcome","foreground_or_session_budget")
+                journal.settle(token,{"provider_attempt":False})
+                journal.put("last_outcome","foreground_or_session_busy")
                 return False
             serve(targets[0]["id"])
             native_seconds_left = max(0, owner.deadline-time.monotonic())
@@ -632,7 +632,7 @@ def step(config, session_id, runtime, reserve, account, *, allowed=lambda:True):
             except Exception:
                 result={"provider_attempt":True,"usage":None,"decisions":None,"reason":"provider_error"}
             session_settled=account(key,result)
-            owner_settled=journal.settle(token,result,budget)
+            owner_settled=journal.settle(token,result)
             decisions=result.get("decisions")
             # Validate again at authority boundary: injected or replaced runtimes
             # cannot supply unchecked mutations.
@@ -656,8 +656,8 @@ def step(config, session_id, runtime, reserve, account, *, allowed=lambda:True):
                 try:
                     _selected_owner(config)
                 except Exception:
-                    # The paid assessment still belongs to both ledgers. Only
-                    # application is cancelled; no replay or budget reset.
+                    # The assessment still belongs to both journals. Only
+                    # application is cancelled; no replay or history reset.
                     for remaining in decisions[index:]:
                         pending=lookup[remaining["id"]]
                         journal.defer(pending["id"],pending["content_fingerprint"],guide,"selection_changed")

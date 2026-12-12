@@ -412,14 +412,15 @@ class RegistryRecordingContractTests(unittest.TestCase):
             proposal = contract.validate_answer(answer(configured.name), context)["proposal"]
             selected = Selection("/synthetic/stores.json", "a" * 64, "/synthetic", "async", (), (configured,))
             config = {"frozen_selection": selected.to_dict()}
-            job = {"destination": configured.name, "proposal_kind": proposal.kind, "db_id": PERSONAL,
+            job = {"phase": "frozen", "destination": configured.name,
+                   "proposal_kind": proposal.kind, "db_id": PERSONAL, "db_alias": configured.db_alias,
                    "frozen_selection": config["frozen_selection"], "root_user_ref_json": context.root_user_ref_json,
                    "payload": {"summary": proposal.summary, "body": proposal.body, "tags": list(proposal.tags)},
                    "citations": [asdict(citation) for citation in proposal.evidence]}
-            # Selection admission is tested separately; this isolates the frozen
-            # replay envelope without contacting any owner or reading config files.
-            with patch("registry_recording.selection", return_value=selected) as current, \
-                 patch("registry_recording.revalidate", return_value=selected), \
+            # Current-target/semantic admission is covered by test_background_effects.
+            # Its checked result is the boundary here: isolate citation validation
+            # without manufacturing a current native proof or reading config files.
+            with patch("registry_recording.current_target", return_value=(config, configured, None)) as current, \
                  patch("store_registry.native_bridge", side_effect=AssertionError("owner contacted")), \
                  patch("store_registry.load_config", side_effect=AssertionError("owner config read")):
                 self.assertEqual(registry_recording.validate_payload(config, job), configured)
@@ -434,8 +435,8 @@ class RegistryRecordingContractTests(unittest.TestCase):
                     with self.subTest(change=change), self.assertRaisesRegex(ValueError, "registry_root_user_evidence"):
                         registry_recording.validate_payload(config, invalid)
                 ordinary = replace(configured, record=replace(configured.record, intent="ordinary"))
-                current.return_value = replace(selected, stores=(ordinary,))
-                ordinary_config = {"frozen_selection": current.return_value.to_dict()}
+                ordinary_config = {"frozen_selection": replace(selected, stores=(ordinary,)).to_dict()}
+                current.return_value = (ordinary_config, ordinary, None)
                 missing["frozen_selection"] = ordinary_config["frozen_selection"]
                 self.assertEqual(registry_recording.validate_payload(ordinary_config, missing), ordinary)
 

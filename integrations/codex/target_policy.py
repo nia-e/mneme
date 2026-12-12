@@ -136,11 +136,11 @@ class TargetPolicy:
                 raise ValueError("workshop target forbids nested project capture")
         permit_service(selection, self.db_alias, self.database_path, self.service_config)
 
-    def validate_service(self, service):
+    def validate_service(self, service, *, require_available=True):
         self.validate_workspace()
         if service.database_name != self.db_alias or str(service.database_path) != self.database_path:
             raise ValueError("explicit store target differs from service configuration")
-        if hasattr(service, "state_dir") and not service.database_path.is_file():
+        if require_available and hasattr(service, "state_dir") and not service.database_path.is_file():
             raise ValueError("project store is unavailable" if self.scope == "project" else "selected store is unavailable")
 
     @property
@@ -182,8 +182,13 @@ class TargetPolicy:
         return identifier
 
 
-def policy_for(service_config_path, root, store_target=None):
-    """Project defaults are unchanged; workshop accepts only a frozen policy."""
+def policy_for(service_config_path, root, store_target=None, *, require_available=True):
+    """Check target scope and service shape before any owner contact.
+
+    Semantic configuration inspection may describe a missing managed store;
+    operation callers retain the default availability prerequisite. Neither path
+    creates a store or treats an unavailable owner as an empty one.
+    """
     root, path = Path(root), Path(service_config_path)
     if not root.is_absolute() or not path.is_absolute():
         raise ValueError("store target paths must be absolute")
@@ -206,7 +211,7 @@ def policy_for(service_config_path, root, store_target=None):
             raise ValueError("project store boundary mismatch")
         policy = TargetPolicy("project", "project", str(service.database_path), None, str(root), str(path))
     if not getattr(service, "native_client", None):
-        policy.validate_service(service)
+        policy.validate_service(service, require_available=require_available)
     return policy, service
 
 

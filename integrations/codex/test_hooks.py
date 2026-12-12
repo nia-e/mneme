@@ -560,15 +560,17 @@ class HookTests(unittest.TestCase):
                 "memory_mode": "async", "reader_model": "gpt-6.1-sol", "librarian_effort":"medium", "recording_mode":"off",
                 "reader_codex": "/usr/bin/false", "reader_codex_sha256": "a" * 64, **extra}
         if Path(data["service_config"]).is_absolute():
-            Path(data["service_config"]).write_text("{}")
+            Path(data["service_config"]).write_text(json.dumps({"mode": "connect",
+                "url": "http://127.0.0.1:18774", "database_name": "project",
+                "database_path": "/owner/project.db"}))
         self.config_path.write_text(json.dumps(data))
         return hooks._config(self.config_path)
 
     def test_current_reader_policy_requires_explicit_fields_and_reprepare_for_legacy(self):
-        from recording_jobs import _config_digest
+        from background_config import recall_pin
         for effort in ('low','medium','high'):
             config=self.async_config(librarian_effort=effort)
-            self.assertEqual(config['_reader_config_pin'],_config_digest(config))
+            self.assertEqual(config['_reader_config_pin'],recall_pin(config))
             self.assertEqual(config['librarian_effort'],effort)
         for schema in (hooks.CONFIG_SCHEMA_V4,hooks.CONFIG_SCHEMA_V5,hooks.CONFIG_SCHEMA_V6,hooks.CONFIG_SCHEMA_V7):
             with self.assertRaisesRegex(hooks.HookError,'repreparation'):
@@ -581,14 +583,14 @@ class HookTests(unittest.TestCase):
             with self.assertRaises(hooks.HookError):self.async_config(librarian_effort=effort)
 
     def test_loaded_policy_pin_refuses_hook_race_and_unavailable_service_snapshot(self):
-        import recording_jobs
-        original=recording_jobs._config_digest
+        import background_config
+        original=background_config.recall_pin
         def change_after_digest(config):
             result=original(config)
             raw=json.loads(self.config_path.read_text());raw['librarian_effort']='high'
             self.config_path.write_text(json.dumps(raw))
             return result
-        with patch('recording_jobs._config_digest',side_effect=change_after_digest):
+        with patch('background_config.recall_pin',side_effect=change_after_digest):
             with self.assertRaisesRegex(hooks.HookError,'changed during load'):
                 self.async_config()
         self.async_config();Path(self.config['state_dir']).mkdir(exist_ok=True)
@@ -610,7 +612,7 @@ class HookTests(unittest.TestCase):
                          Path("/tmp/isolated-test-auth").resolve())
 
     def test_async_path_reader_stays_symbolic_and_rejects_hash_combinations(self):
-        from recording_jobs import _config_digest
+        from background_config import recall_pin
         self.async_config()
         raw = json.loads(self.config_path.read_text())
         raw["reader_codex"] = "codex"
@@ -620,7 +622,7 @@ class HookTests(unittest.TestCase):
             config = hooks._config(self.config_path)
             self.assertEqual(config["reader_codex"], "codex")
             self.assertNotIn("reader_codex_sha256", config)
-            self.assertEqual(config["_reader_config_pin"], _config_digest(config))
+            self.assertEqual(config["_reader_config_pin"], recall_pin(config))
             lookup.assert_not_called()
         for digest in (None, "a" * 64):
             self.config_path.write_text(json.dumps({**raw, "reader_codex_sha256": digest}))

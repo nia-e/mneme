@@ -6,7 +6,6 @@ in recording_jobs. Discovery never creates an owner or substitutes a destination
 """
 from dataclasses import dataclass, replace
 from pathlib import Path
-import json
 import time
 
 from rollout_primitives import digest, encoded, read_regular
@@ -23,7 +22,13 @@ def selection(config):
 
 
 def config_digest(config):
-    """Bind the entire admitted selection, including purposes and service bytes."""
+    """Capture meaning, not a release, transport locator or config edition."""
+    from background_config import capture_pin
+    return capture_pin(config)
+
+
+def legacy_config_digest(config):
+    """Exact compatibility check for jobs which predate semantic contracts."""
     selected = selection(config)
     hook_sha = None
     if config.get("_config_path") is not None:
@@ -46,6 +51,9 @@ class Acquisition:
     diagnostic: dict
     guidance_snapshots: dict | None = None
     project_focus_witnesses: dict | None = None
+    config: dict | None = None
+    input_stores: tuple = ()
+    guidance_stores: tuple = ()
 
     @property
     def scope_options(self):
@@ -98,6 +106,8 @@ def collect(config, observation, *, budget, seconds):
     available, cards = [], []
     guidance_snapshots = {}
     project_focus_witnesses = {}
+    input_names = set()
+    guidance_names = set()
     exhausted = False
     for store in selected.recordable:
         remaining = deadline - time.monotonic()
@@ -132,12 +142,15 @@ def collect(config, observation, *, budget, seconds):
             before = owner.remaining_bytes
             try:
                 with owner:
-                    witness = collect_guidance(owner, store.guidance, owner_binding=policy.canonical(), roles=("tag_guide",))
+                    from background_policy import owner_contract
+                    witness = collect_guidance(owner, store.guidance, owner_binding=owner_contract(store), roles=("tag_guide",))
                 frozen_guidance = witness.to_dict()
                 # A failed optional tag guide was not consulted. It disables
                 # dependent topic proposals, not an otherwise valid SAVE.
                 if frozen_guidance["roles"].get("tag_guide", {}).get("outcome") != "ok":
                     frozen_guidance["roles"].pop("tag_guide", None)
+                else:
+                    guidance_names.add(store.name)
                 guidance_snapshots[store.name] = frozen_guidance
                 charged += before - owner.remaining_bytes
             except (ValueError, OSError, TimeoutError, TypeError, KeyError):
@@ -191,12 +204,16 @@ def collect(config, observation, *, budget, seconds):
         # Native IDs are unique only within an owner. The contract produces its
         # opaque IDs from these owner-qualified cards, never ID-only deduping.
         cards.extend({**card, "db_id": store.db_id} for card in result["cards"])
+        if result["cards"]:
+            input_names.add(store.name)
     revalidate(selected)
     return Acquisition(selected, tuple(available), cards, charged,
-                       max(0, deadline - time.monotonic()), diagnostic, guidance_snapshots, project_focus_witnesses)
+                       max(0, deadline - time.monotonic()), diagnostic, guidance_snapshots, project_focus_witnesses,
+                       dict(config), tuple(store for store in available if store.name in input_names),
+                       tuple(store for store in available if store.name in guidance_names))
 
 
-def freeze_destination(acquisition, destination, *, seconds):
+def freeze_destination(acquisition, destination, *, seconds, config=None):
     from target_policy import TargetPolicy
     store = acquisition.named(destination)
     revalidate(acquisition.selection, operation="record", store_name=destination)
@@ -204,7 +221,21 @@ def freeze_destination(acquisition, destination, *, seconds):
     tagging = next((item.get("tagging_enabled", True) for item in acquisition.scope_options["selected_stores"]
                     if isinstance(item, dict) and item.get("name") == destination), True)
     focus = (acquisition.project_focus_witnesses or {}).get(destination)
-    return store, policy, {**({"project_focus_witness": {"root": focus["root"], "sha256": focus["sha256"]}}
+    semantic = {}
+    config = acquisition.config if config is None else config
+    if config is not None:
+        from background_policy import InputGrant, ObservedOwner, freeze_job_contract
+        observed = tuple(ObservedOwner(acquisition.selection.named(item.name), item.db_id)
+                         for item in acquisition.stores)
+        by_name = {item.original.name: item for item in observed}
+        inputs = [by_name[item.name] for item in acquisition.input_stores]
+        for item in acquisition.guidance_stores:
+            roles = (acquisition.guidance_snapshots or {})[item.name]["roles"]
+            consulted = {role: row["selector"] for role, row in roles.items() if row["outcome"] == "ok"}
+            inputs.append(InputGrant(by_name[item.name], operation="record", guidance=consulted))
+        semantic["job_contract"] = freeze_job_contract(config, acquisition.selection,
+            input_stores=tuple(inputs), destination=by_name[store.name], observed_owners=observed)
+    return store, policy, {**semantic, **({"project_focus_witness": {"root": focus["root"], "sha256": focus["sha256"]}}
                               if focus is not None else {}), "tagging_enabled": tagging, **({"guidance_snapshot": acquisition.guidance_snapshots[destination]}
                              if acquisition.guidance_snapshots is not None and destination in acquisition.guidance_snapshots else {}),
                           "destination": destination, "db_id": store.db_id,
@@ -212,6 +243,82 @@ def freeze_destination(acquisition, destination, *, seconds):
                           "registry_native_bytes": acquisition.decoded_bytes,
                           "native_deadline_monotonic": time.monotonic() + min(
                               acquisition.native_seconds_left, max(0, seconds))}
+
+
+def _observed_owners(selected, contract):
+    """Carry historical observations, not current live identity authority.
+
+    An unpinned legacy adapter still needs catalog_identity(expected=db_id)
+    before SAVE. Never mutate its exact selection to manufacture that proof.
+    """
+    from background_policy import ObservedOwner, owner_contract
+    owners = [row["owner"] for row in contract["inputs"]]
+    if contract["destination"] is not None:
+        owners.append(contract["destination"]["owner"])
+    result = {}
+    for owner in owners:
+        for original in selected.stores:
+            if original.db_id is not None:
+                continue
+            observed = ObservedOwner(original, owner.get("observed_db_id", owner["db_id"]))
+            if owner_contract(observed) == owner:
+                previous = result.get(original.name)
+                if previous is not None and previous.db_id != observed.db_id:
+                    raise ValueError("background_owner_changed")
+                result[original.name] = observed
+    return tuple(result.values())
+
+
+def current_target(config, job, operation="record"):
+    """Recheck a known-unsent intent against current checked policy.
+
+    Historical selection, request and owner evidence remain untouched. Semantic
+    equality permits rebuilding only the *current* exact adapter proof; it is
+    never permission to refresh or replay an uncertain external write.
+    """
+    from background_config import current_config
+    from background_policy import ObservedOwner, check_job_contract, matching_owner
+    from target_policy import TargetPolicy
+    if (operation not in {"record", "maintenance"}
+            or job.get("phase") not in {"frozen", "nomination_frozen"}
+            or operation == "record" and "save_outcome" in job):
+        raise ValueError("background_effect_not_known_unsent")
+    current = current_config(config)
+    selected = selection(current)
+    contract = job.get("job_contract")
+    if "job_contract" in job:
+        if not isinstance(contract, dict) or contract.get("operation") != operation or contract.get("destination") is None:
+            raise ValueError("background_effect_contract_missing")
+        observed = _observed_owners(selected, contract)
+        check_job_contract(contract, current, selected, observed_owners=observed)
+        matched = matching_owner(selected, contract["destination"]["owner"], observed_owners=observed)
+        store = replace(matched.original, db_id=matched.db_id) if isinstance(matched, ObservedOwner) else matched
+        # Projection overlays do not replace the original native/service proof.
+        original = selected.named(store.name)
+        if job.get("db_id") != store.db_id or job.get("db_alias") != store.db_alias:
+            raise ValueError("background_effect_owner_changed")
+    else:
+        if encoded(job.get("frozen_selection")) != encoded(current["frozen_selection"]):
+            raise ValueError("registry_recording_policy_changed")
+        original = store = selected.named(job["destination"])
+    revalidate(selected, operation=operation, store_name=original.name)
+    policy = TargetPolicy.from_selected(original, selected)
+    if "job_contract" not in job and job.get("store_target") != policy.canonical():
+        raise ValueError("frozen_store_target_changed")
+    return current, store, policy
+
+
+def guidance_binding(store, job, *, policy=None):
+    """New witnesses bind owner meaning; old witnesses retain exact binding."""
+    from background_policy import owner_contract
+    if "job_contract" in job:
+        owner = owner_contract(store)
+        if owner != job["job_contract"]["destination"]["owner"]:
+            raise ValueError("background_effect_owner_changed")
+        return owner
+    if policy is None:
+        raise ValueError("legacy_guidance_requires_exact_policy")
+    return policy.canonical()
 
 
 def check_proposal(proposal, context):
@@ -235,15 +342,12 @@ def check_proposal(proposal, context):
 
 def validate_payload(config, job):
     """Recheck the stored intent before native SAVE, not just model JSON shape."""
-    selected = selection(config)
-    store = selected.named(job["destination"])
-    revalidate(selected, operation="record", store_name=store.name)
+    _current, store, _policy = current_target(config, job)
     rule = store.record
     from store_registry import validate_capture_intent
     validate_capture_intent(rule)
     payload = job["payload"]
-    if (encoded(job.get("frozen_selection")) != encoded(config["frozen_selection"])
-            or store.db_id is not None and job["db_id"] != store.db_id
+    if (store.db_id is not None and job["db_id"] != store.db_id
             or job.get("proposal_kind") not in rule.kinds
             or job.get("maintenance") or job.get("routing")
             or not isinstance(payload.get("summary"), str)

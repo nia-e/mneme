@@ -42,7 +42,7 @@ BACKGROUND_LIFECYCLE = r'''
 import hashlib,json,os,sys,time
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-import host_files,host_process,hook_launcher,hooks,reader_worker
+import background_state,host_files,host_process,hook_launcher,hooks,reader_worker
 config_path,cwd,marker=Path(sys.argv[2]),sys.argv[3],Path(sys.argv[4])
 session='declarative-bg-lifecycle'
 start={'hook_event_name':'SessionStart','source':'startup','cwd':cwd,'session_id':session}
@@ -52,16 +52,16 @@ assert result.get('hookSpecificOutput'), 'background-enabled SessionStart failed
 config=hooks._config(config_path,cwd=cwd)
 path,_=reader_worker._paths(config,session)
 hook_launcher.handle_event(end,config_path)
-data=json.loads(path.read_bytes())
+data=background_state.read_reader(config,session)
 assert data['ended'] and data['worker_pid'] is None, 'empty lifecycle created work'
 assert not marker.exists(), 'provider invoked by empty lifecycle'
 def seed(data):
     token=hashlib.sha256(b'').hexdigest()
-    ledger=data['_accounting']
+    ledger=data['_store']
     packet,_=ledger.bind('user_message','fixture',token)
-    # Synthetic fixture usage, not a provider invocation. The JSON totals are
-    # read-only mirrors of this canonical reservation and settlement.
-    assert ledger.reserve(packet,'smoke:ended-fixture',{'fixture':'ended-marker'},reader_worker.resolve(config)), 'fixture reservation refused'
+    # Synthetic fixture usage, not a provider invocation. The read-only
+    # projection combines control and optional usage from the same session DB.
+    assert ledger.reserve(packet,'smoke:ended-fixture',{'fixture':'ended-marker'}), 'fixture reservation refused'
     assert ledger.settle('smoke:ended-fixture',{'provider_attempt':True,'usage':{'input_tokens':17,'output_tokens':3}}), 'fixture settlement failed'
     data['active']={'turn':'fixture','request':token,'epoch':data['epoch'],'cue':'','closed':False}
     data['pending']={'turn':'fixture','request':token,'epoch':data['epoch']}
@@ -85,7 +85,7 @@ finally:
     for worker in workers:
         if worker.poll() is None:
             host_process.terminate_tree(worker,timeout=1)
-data=json.loads(path.read_bytes())
+data=background_state.read_reader(config,session)
 assert data['worker_pid'] is None and data['worker_identity'] is None, 'worker ownership not released'
 locks=[path.with_suffix('.worker.lock'),*path.parent.glob('slot-*.lock')]
 assert len(locks)>=2 and all(lock.is_file() for lock in locks), 'worker never entered lease/slot lifecycle'
@@ -94,14 +94,14 @@ for lock in locks:
     try: host_files.lock_file(fd,blocking=False)
     finally: os.close(fd)
 before=[data[key] for key in ('attempts','input_tokens','output_tokens')]
-assert before==[1,17,3], 'ended worker reset accounting'
+assert before==[1,17,3], 'ended worker lost usage telemetry'
 hook_launcher.handle_event({**start,'source':'resume'},config_path)
 hook_launcher.handle_event(end,config_path)
-data=json.loads(path.read_bytes())
-assert [data[key] for key in ('attempts','input_tokens','output_tokens')]==before, 'resume reset accounting'
+data=background_state.read_reader(config,session)
+assert [data[key] for key in ('attempts','input_tokens','output_tokens')]==before, 'resume lost usage telemetry'
 assert not marker.exists(), 'provider unexpectedly invoked'
 print(json.dumps({'empty_lifecycle':'no_work','seeded_ended_marker_launch':launched['outcome'],
-    'worker_exit':workers[0].returncode,'released_locks':len(locks),'retained_accounting':before,'provider_invocations':0}))
+    'worker_exit':workers[0].returncode,'released_locks':len(locks),'retained_usage':before,'provider_invocations':0}))
 '''
 
 
@@ -551,7 +551,7 @@ class Smoke:
         need(result["provider_invocations"] == 0 and not marker.exists(), "background lifecycle invoked provider")
         self.receipt["background_lifecycle"] = result
         self.receipt["checks"].extend(["copied_v13_background_enabled_empty_session_no_work_or_provider",
-            "seeded_ended_reader_real_detached_launch_exit_releases_slot_and_keeps_accounting"])
+            "seeded_ended_reader_real_detached_launch_exit_releases_slot_and_keeps_usage"])
 
     def record_dependency_checks(self, owners, hook, focus):
         script = r'''

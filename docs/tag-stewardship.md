@@ -129,7 +129,7 @@ A stale proposal is discarded and reassessed. The same operation is available to
 manual callers through CLI and MCP. Existing tag-only callers retain their weaker
 complete-tag-set comparison; automatic maintenance requires the stronger contract.
 
-The owner-local journal records examined revisions, usage reservations and edit
+The owner-local journal records examined revisions, in-flight claims and edit
 outcomes. It is not a native commit receipt. If an acknowledgement is lost, that
 operation stays unknown even when today's tags match its proposal. After a bounded
 deferral, a fresh assessment can continue without asking the main thread to approve
@@ -144,18 +144,14 @@ recording-off configurations do not run maintenance. Follow the
 [installation and update guide](../integrations/codex/README.md) when preparing a
 new runtime. Do not edit a live bundle or reset usage ledgers to enable this work.
 
-Paid maintenance charges the last eligible turn-end packet, protects foreground
-recall, and also accounts inference against the unchanged device-local owner
-allowance per UTC day. Without an eligible packet it cannot spend; idle wake-ups
-do not mint allowances. Multiple sessions using the same database must not
-multiply the owner/day allowance. Packet replay, restart, configuration changes
-and compaction do not refill a packet. Lifetime session counters remain telemetry,
-not admission limits.
+Maintenance protects foreground recall through idle admission, one in-flight
+claim and an owner-wide cadence. There is no cumulative session, packet or
+owner/day token allowance. Usage totals are observations, not permission to run.
+Missing token counts do not discard a valid classification or disable later
+independent work. An interrupted call without a usable answer defers its affected
+targets; an uncertain edit retains its original intent and is not blindly replayed.
 
-Native reads, context bytes, inference and retries are bounded. Unknown provider
-usage retains conservative spending evidence and fences model admission for that
-owner-day and its owning packet. A new UTC day does not clear that packet's
-uncertainty, and a new packet does not clear the owner-day fence.
+Native reads, context bytes, inference and retries remain bounded.
 The worker runs opportunistically through the existing lifecycle, not as an
 always-running scheduler. A bounded connection, catalog validation and owner-identity
 exchange precedes maintenance admission. Content batches then share a durable
@@ -168,18 +164,13 @@ envelope each.
 This rate bound does not include the preceding identity exchanges, and is an
 upper bound, not a promise of all-day operation. Idle guide probes back off up to
 the existing five-minute worker lifetime; queued work bypasses that idle backoff,
-not the shared cadence. Native rounds remain cumulative accounting, not a quota
-borrowed from model attempts. Exhausting the owner model allowance blocks
-inference and edits, but another eligible session can still make bounded
-scan-only progress. Inference retains the runtime's separate 45-second deadline;
+not the shared cadence. Native rounds remain cumulative telemetry. Inference
+retains the runtime's separate 45-second deadline;
 the native I/O window does not shorten it.
 
-These are admission and accounting limits, not hard provider billing caps. The
-per-packet low/medium/high thresholds remain 24/48/96 attempts, 125k/250k/500k input
-tokens and 10k/20k/40k output tokens. Prompt and answer bytes, per-call bounds and
-deadlines are unchanged; the provider can use more reasoning or output tokens than
-reserved for the final admitted call. Missing usage fences further model spending
-for the affected packet and owner-day rather than being counted as free work.
+These are execution/resource limits, not provider billing guarantees. Prompt and
+answer bytes, per-call output ceilings and deadlines remain bounded. Unknown usage
+is reported as unknown, not as zero, and cannot poison later admission.
 
 The auxiliary journal is indexed SQLite under
 `$XDG_STATE_HOME/mneme/codex-stewardship/DB_ID.sqlite3` (default:

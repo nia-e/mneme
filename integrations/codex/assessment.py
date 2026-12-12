@@ -1,8 +1,9 @@
 """Shared prepared assessment policy, independent of the provider transport.
 
 The recorder/router/steward contracts remain host-owned. A transport receives only
-one bounded, prepared request and returns text plus accounting; it cannot weaken
-validation or acquire native write authority. The caller reserves durable paid work.
+one bounded, prepared request and returns text plus optional usage telemetry; it
+cannot weaken validation or acquire native write authority. The caller owns job
+scheduling and durable external intents.
 """
 from dataclasses import dataclass
 import math
@@ -224,8 +225,8 @@ class AssessmentMixin:
         with self._lock:
             preflight, clean_success, parked = True, False, None
             try:
-                if self._closed or self._halted:
-                    raise TransportError("closed" if self._closed else "usage_unknown")
+                if self._closed:
+                    raise TransportError("closed")
                 if self.budget is None:
                     raise TransportError("invalid_config")
                 if (type(timeout) not in (int, float) or not 0 < timeout <= self._assessment_seconds()
@@ -242,10 +243,9 @@ class AssessmentMixin:
                 parked = self._begin_assessment(frame_bytes)
                 response = self._run_assessment(request, service_name=service_name)
                 receipt["provider_attempt"] = self._assessment_attempted()
-                # Preserve accounting even when model identity/output is rejected.
+                # Preserve available telemetry even when identity/output is
+                # rejected. Its absence cannot establish or invalidate either.
                 self._current_usage = response.usage
-                if response.usage is None:
-                    raise TransportError("usage_unknown")
                 if response.model_identity != self.budget.model:
                     raise TransportError("model_mismatch")
                 value = validate_response(response, request, context, validator)
@@ -258,16 +258,12 @@ class AssessmentMixin:
                 if not preflight:
                     receipt["provider_attempt"] = self._assessment_attempted()
                     receipt["usage"] = self._current_usage
-                    if receipt["provider_attempt"] and receipt["usage"] is None:
-                        self._halted = True
                     self._stop_process()
             except (OSError, ValueError, TypeError, OverflowError, RecursionError):
                 receipt["reason"] = "provider_error"
                 if not preflight:
                     receipt["provider_attempt"] = self._assessment_attempted()
                     receipt["usage"] = self._current_usage
-                    if receipt["provider_attempt"] and receipt["usage"] is None:
-                        self._halted = True
                     self._stop_process()
             finally:
                 if not preflight:

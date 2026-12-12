@@ -74,6 +74,8 @@ for line in sys.stdin:
                      "outputTokens": 15, "reasoningOutputTokens": 4, "totalTokens": 135}
             if mode == "no_cache_write":
                 usage.pop("cacheWriteInputTokens")
+            if mode == "bad_usage":
+                usage["inputTokens"] = "unknown"
             if mode != "no_usage":
                 send({"method": "thread/tokenUsage/updated", "params": {"threadId": thread_id, "turnId": turn_id,
                       "tokenUsage": {"last": usage, "total": usage}}})
@@ -348,8 +350,8 @@ class ReaderRuntimeTest(unittest.TestCase):
                   patch.object(runtime, "_next", side_effect=incoming + [TransportError("timeout")])):
                 result = (runtime.select(self.dialogue, self.cards) if reader
                           else runtime.assess(self.observation(), []))
-                halted = runtime._halted
-        return result, halted
+                closed = runtime._closed
+        return result, closed
 
     def test_contract_adds_kind_and_preserves_frozen_evidence_fields(self):
         root = Path(__file__).resolve().parents[2]
@@ -465,19 +467,25 @@ class ReaderRuntimeTest(unittest.TestCase):
             self.assertEqual(runtime.select(self.dialogue, self.cards)["reason"], "selected")
         self.assertEqual(len([r for r in self.rows() if r["method"] == "thread/start"]), 2)
 
-    def test_unknown_usage_retires_and_halts(self):
-        os.environ["FAKE_MODE"] = "no_usage"
-        with ReaderRuntime(self.config, self.root / "scratch") as runtime:
-            first = runtime.select(self.dialogue, self.cards)
-            second = runtime.select(self.dialogue, self.cards)
-        self.assertEqual(first["reason"], "usage_unknown")
-        self.assertEqual(first["selected_ids"], [])
-        self.assertIsNone(first["usage"])
-        self.assertTrue(first["provider_attempt"])
-        self.assertEqual(second["reason"], "usage_unknown")
-        self.assertFalse(second["provider_attempt"])
-        self.assertEqual(len([r for r in self.rows() if r["method"] == "turn/start"]), 1)
-        self.assertFalse(list((self.root / "scratch").iterdir()))
+    def test_unknown_usage_keeps_answer_and_rotates_next_selector_context(self):
+        for mode in ("no_usage", "bad_usage"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"FAKE_MODE": mode}):
+                before = len(self.rows()) if self.trace.exists() else 0
+                with ReaderRuntime(self.config, self.root / "scratch") as runtime:
+                    first = runtime.select(self.dialogue, self.cards)
+                    first_thread, process = runtime._thread_id, runtime.process
+                    second = runtime.select(self.dialogue, self.cards)
+                    self.assertIs(runtime.process, process)
+                    self.assertNotEqual(runtime._thread_id, first_thread)
+                for result in (first, second):
+                    self.assertEqual(result["reason"], "selected")
+                    self.assertEqual(result["selected_ids"], ["c1"])
+                    self.assertIsNone(result["usage"])
+                    self.assertTrue(result["provider_attempt"])
+                rows = self.rows()[before:]
+                self.assertEqual(sum(r["method"] == "turn/start" for r in rows), 2)
+                self.assertEqual(sum(r["method"] == "thread/start" for r in rows), 2)
+                self.assertFalse(list((self.root / "scratch").iterdir()))
 
     def test_rejects_tool_activity_and_unknown_ids_without_fallback(self):
         for mode, expected in (("tool", "tool_activity"), ("bad_id", "invalid_output")):
@@ -581,17 +589,18 @@ class ReaderRuntimeTest(unittest.TestCase):
         self.assertEqual(starts[1]["approvalPolicy"],"never")
         self.assertEqual(starts[1].get("dynamicTools",[]),[])
 
-    def test_steward_unknown_usage_halts_without_retry(self):
+    def test_steward_unknown_usage_keeps_result_and_allows_independent_next_call(self):
         from fixture_stewardship import target, context
-        with patch.dict(os.environ,{"FAKE_MODE":"no_usage"}):
-            with ReaderRuntime(self.config,self.root/"scratch") as runtime:
-                first=runtime.steward([target()],context())
-                second=runtime.steward([target()],context())
-        self.assertEqual(first["reason"],"usage_unknown")
-        self.assertTrue(first["provider_attempt"])
-        self.assertIsNone(first["usage"])
-        self.assertFalse(second["provider_attempt"])
-        self.assertEqual(len([r for r in self.rows() if r["method"]=="turn/start"]),1)
+        with patch.dict(os.environ, {"FAKE_MODE": "no_usage"}):
+            with ReaderRuntime(self.config, self.root / "scratch") as runtime:
+                first = runtime.steward([target()], context())
+                second = runtime.steward([target()], context())
+        for result in (first, second):
+            self.assertEqual(result["reason"], "classified")
+            self.assertTrue(result["provider_attempt"])
+            self.assertIsNone(result["usage"])
+            self.assertEqual(len(result["decisions"]), 1)
+        self.assertEqual(sum(r["method"] == "turn/start" for r in self.rows()), 2)
 
     def test_matcher_thread_cannot_be_reused_as_selector_history(self):
         from test_routing_contract import CURRENT, witness, DB
@@ -617,7 +626,7 @@ class ReaderRuntimeTest(unittest.TestCase):
             receipts = [runtime.route(CURRENT, [witness()], expected_db_id=DB),
                         runtime.select(self.dialogue, self.cards),
                         runtime.assess(self.observation(), [])]
-            self.assertFalse(runtime._halted)
+            self.assertFalse(runtime._closed)
         self.assertEqual([r['reason'] for r in receipts], ['matched', 'selected', 'proposed'])
         for receipt in receipts:
             self.assertIsNone(receipt['usage']['cache_write_input_tokens'])
@@ -632,11 +641,11 @@ class ReaderRuntimeTest(unittest.TestCase):
         events[0]['params']['item']['text'] = '{"proposal": "invalid"}'
         events[1]['params']['tokenUsage']['last'].pop('cacheWriteInputTokens')
         # Unknown last, known cumulative cache-write is not evidence for this turn.
-        receipt, halted = self.assess_notifications(events)
+        receipt, closed = self.assess_notifications(events)
         self.assertEqual(receipt['reason'], 'invalid_output')
         self.assertIsNone(receipt['usage']['cache_write_input_tokens'])
         self.assertEqual(receipt['usage']['input_tokens'], 120)
-        self.assertFalse(halted)
+        self.assertFalse(closed)
 
     def test_empty_match_preflight_preserves_existing_selector_thread(self):
         from test_routing_contract import CURRENT, DB
@@ -742,8 +751,8 @@ class ReaderRuntimeTest(unittest.TestCase):
                 self.assertIsNotNone(process.poll())
                 self.assertEqual(failed["usage"], initial["usage"] if known else None)
                 later = runtime.select(self.dialogue, self.cards)
-                self.assertEqual(later["reason"], "selected" if known else "usage_unknown")
-                self.assertEqual(later["provider_attempt"], known)
+                self.assertEqual(later["reason"], "selected")
+                self.assertTrue(later["provider_attempt"])
 
     def test_reused_process_drops_late_events_in_both_role_directions(self):
         os.environ["FAKE_MODE"] = "stale_roles"
@@ -783,38 +792,45 @@ class ReaderRuntimeTest(unittest.TestCase):
                 self.assertIsNone(result["usage"])
         self.assertFalse(self.trace.exists())
 
-    def test_assess_remaining_deadline_includes_startup(self):
-        os.environ["FAKE_MODE"] = "timeout"
-        with ReaderRuntime(self.config, self.root / "scratch") as runtime:
-            result = runtime.assess(self.observation(), [], timeout=0.1)
-            blocked = runtime.select(self.dialogue, self.cards)
+    def test_assess_timeout_cleans_up_without_poisoning_next_reader(self):
+        with (ReaderRuntime(self.config, self.root / "scratch") as runtime,
+              patch.object(host_process, "spawn", wraps=host_process.spawn) as spawn):
+            with patch.dict(os.environ, {"FAKE_MODE": "timeout"}):
+                result = runtime.assess(self.observation(), [], timeout=0.1)
+            self.assertIsNone(runtime.process)
+            self.assertEqual(spawn.call_count, 1)
+            later = runtime.select(self.dialogue, self.cards)
+            self.assertEqual(spawn.call_count, 2)
         self.assertEqual(result["reason"], "timeout")
         self.assertLess(result["elapsed_ms"], 2000)
         self.assertTrue(result["provider_attempt"])
-        self.assertEqual(blocked["reason"], "usage_unknown")
-        self.assertFalse(blocked["provider_attempt"])
+        self.assertEqual(later["reason"], "selected")
+        self.assertTrue(later["provider_attempt"])
+        self.assertEqual(sum(r["method"] == "turn/start" for r in self.rows()), 1)
         self.assertFalse(list((self.root / "scratch").iterdir()))
 
-    def test_assess_unknown_usage_halts_both_roles(self):
+    def test_assess_unknown_usage_is_telemetry_for_both_roles(self):
         os.environ["FAKE_MODE"] = "no_usage"
         with ReaderRuntime(self.config, self.root / "scratch") as runtime:
             first = runtime.assess(self.observation(), [])
             second = runtime.assess(self.observation(), [])
             reader = runtime.select(self.dialogue, self.cards)
-        self.assertEqual([r["reason"] for r in (first, second, reader)], ["usage_unknown"] * 3)
-        self.assertEqual([r["provider_attempt"] for r in (first, second, reader)], [True, False, False])
-        self.assertIsNone(first["proposal"])
-        self.assertIsNone(first["usage"])
-        self.assertEqual(len([row for row in self.rows() if row["method"] == "turn/start"]), 1)
+        self.assertEqual([r["reason"] for r in (first, second, reader)], ["proposed", "proposed", "selected"])
+        self.assertTrue(all(r["provider_attempt"] for r in (first, second, reader)))
+        self.assertIsNotNone(first["proposal"])
+        self.assertTrue(all(r["usage"] is None for r in (first, second, reader)))
+        self.assertEqual(sum(row["method"] == "turn/start" for row in self.rows()), 3)
 
-    def test_reader_unknown_usage_also_halts_assessment(self):
+    def test_reader_unknown_usage_does_not_block_assessment(self):
         os.environ["FAKE_MODE"] = "no_usage"
         with ReaderRuntime(self.config, self.root / "scratch") as runtime:
-            runtime.select(self.dialogue, self.cards)
+            reader = runtime.select(self.dialogue, self.cards)
             result = runtime.assess(self.observation(), [])
-        self.assertEqual(result["reason"], "usage_unknown")
-        self.assertFalse(result["provider_attempt"])
-        self.assertEqual(len([row for row in self.rows() if row["method"] == "turn/start"]), 1)
+        self.assertEqual(reader["reason"], "selected")
+        self.assertEqual(result["reason"], "proposed")
+        self.assertTrue(result["provider_attempt"])
+        self.assertIsNone(result["usage"])
+        self.assertEqual(sum(row["method"] == "turn/start" for row in self.rows()), 2)
 
     def test_assess_strict_json_and_unknown_source_ids_never_repair(self):
         for mode in ("duplicate_raw", "duplicate_nested", "nonfinite_raw", "infinity_raw", "bad_evidence_id"):
@@ -873,8 +889,8 @@ class ReaderRuntimeTest(unittest.TestCase):
                 self.assertEqual(result["reason"], expected)
                 self.assertIsNone(result["proposal"])
                 self.assertTrue(result["provider_attempt"])
-                self.assertEqual(subsequent["reason"], "usage_unknown")
-                self.assertFalse(subsequent["provider_attempt"])
+                self.assertEqual(subsequent["reason"], expected)
+                self.assertTrue(subsequent["provider_attempt"])
                 self.assertFalse(list((self.root / ("scratch-" + mode)).iterdir()))
 
     def test_assess_decoder_recursion_returns_bounded_failure(self):
@@ -916,20 +932,20 @@ class ReaderRuntimeTest(unittest.TestCase):
                     foreign["params"]["item"]["text"] = json.dumps(proposal)
                     for key in (("threadId", "turnId") if field == "both" else (field,)):
                         foreign["params"][key] = "old-" + key
-                    result, halted = self.assess_notifications([answer, foreign, usage, completed], buffered=buffered)
+                    result, closed = self.assess_notifications([answer, foreign, usage, completed], buffered=buffered)
                     self.assertEqual(result["reason"], "abstained")
                     self.assertIsNone(result["proposal"])
                     self.assertEqual(result["usage"]["input_tokens"], 120)
-                    self.assertFalse(halted)
+                    self.assertFalse(closed)
 
     def test_assess_foreign_answer_alone_is_not_an_answer(self):
         answer, usage, completed = self.assessor_notifications()
         answer["params"].update(threadId="old-thread", turnId="old-turn")
-        result, halted = self.assess_notifications([answer, usage, completed])
+        result, closed = self.assess_notifications([answer, usage, completed])
         self.assertEqual(result["reason"], "invalid_output")
         self.assertIsNone(result["proposal"])
         self.assertEqual(result["usage"]["input_tokens"], 120)
-        self.assertFalse(halted)  # Current completion still establishes known usage.
+        self.assertFalse(closed)  # Current completion still establishes known usage.
 
     def test_reader_foreign_assessor_or_selector_answer_cannot_replace_abstention(self):
         for old_answer in ({"proposal": None}, {"selected_ids": ["c1"]}):
@@ -940,11 +956,11 @@ class ReaderRuntimeTest(unittest.TestCase):
                     foreign = copy.deepcopy(answer)
                     foreign["params"][field] = "old-" + field
                     foreign["params"]["item"]["text"] = json.dumps(old_answer)
-                    result, halted = self.assess_notifications([answer, foreign, usage, completed], reader=True)
+                    result, closed = self.assess_notifications([answer, foreign, usage, completed], reader=True)
                     self.assertEqual(result["reason"], "abstained")
                     self.assertEqual(result["selected_ids"], [])
                     self.assertEqual(result["usage"]["input_tokens"], 120)
-                    self.assertFalse(halted)
+                    self.assertFalse(closed)
 
     def test_reader_foreign_usage_and_completion_do_not_establish_current_outcome(self):
         for index in (1, 2):
@@ -957,14 +973,14 @@ class ReaderRuntimeTest(unittest.TestCase):
                         params["turn"]["id"] = "old-turn"
                     else:
                         params[field] = "old-" + field
-                    result, halted = self.assess_notifications(events, reader=True)
-                    self.assertEqual(result["reason"], "usage_unknown" if index == 1 else "timeout")
+                    result, closed = self.assess_notifications(events, reader=True)
+                    self.assertEqual(result["reason"], "abstained" if index == 1 else "timeout")
                     self.assertEqual(result["selected_ids"], [])
                     self.assertIsNone(result["usage"])
-                    self.assertTrue(halted)
+                    self.assertFalse(closed)
 
-    def test_reader_unattributed_answer_usage_or_completion_fails_closed(self):
-        for index in range(3):
+    def test_reader_unattributed_answer_or_completion_fails_closed(self):
+        for index in (0, 2):
             for field in ("threadId", "turnId"):
                 with self.subTest(event=index, field=field):
                     events = self.assessor_notifications()
@@ -974,11 +990,11 @@ class ReaderRuntimeTest(unittest.TestCase):
                         params["turn"].pop("id")
                     else:
                         params.pop(field)
-                    result, halted = self.assess_notifications(events, reader=True)
+                    result, closed = self.assess_notifications(events, reader=True)
                     self.assertEqual(result["reason"], "invalid_events")
                     self.assertEqual(result["selected_ids"], [])
                     self.assertIsNone(result["usage"])
-                    self.assertTrue(halted)
+                    self.assertFalse(closed)
 
     def test_assess_foreign_usage_cannot_supply_or_replace_current_usage(self):
         for field in ("threadId", "turnId"):
@@ -988,14 +1004,14 @@ class ReaderRuntimeTest(unittest.TestCase):
                 foreign["params"][field] = "old-" + field
                 foreign["params"]["tokenUsage"]["last"]["inputTokens"] = 900
                 foreign["params"]["tokenUsage"]["total"]["inputTokens"] = 900
-                result, halted = self.assess_notifications([answer, usage, foreign, completed])
+                result, closed = self.assess_notifications([answer, usage, foreign, completed])
                 self.assertEqual(result["reason"], "abstained")
                 self.assertEqual(result["usage"]["input_tokens"], 120)
-                self.assertFalse(halted)
-                result, halted = self.assess_notifications([answer, foreign, completed])
-                self.assertEqual(result["reason"], "usage_unknown")
+                self.assertFalse(closed)
+                result, closed = self.assess_notifications([answer, foreign, completed])
+                self.assertEqual(result["reason"], "abstained")
                 self.assertIsNone(result["usage"])
-                self.assertTrue(halted)
+                self.assertFalse(closed)
 
     def test_assess_foreign_completion_cannot_complete_or_fail_current_turn(self):
         for field in ("threadId", "turn.id"):
@@ -1007,17 +1023,17 @@ class ReaderRuntimeTest(unittest.TestCase):
                 else:
                     foreign["params"]["turn"]["id"] = "old-turn"
                 foreign["params"]["turn"]["status"] = "failed"
-                result, halted = self.assess_notifications([answer, usage, foreign, completed])
+                result, closed = self.assess_notifications([answer, usage, foreign, completed])
                 self.assertEqual(result["reason"], "abstained")
-                self.assertFalse(halted)
-                result, halted = self.assess_notifications([answer, usage, foreign])
+                self.assertFalse(closed)
+                result, closed = self.assess_notifications([answer, usage, foreign])
                 self.assertEqual(result["reason"], "timeout")
                 self.assertIsNone(result["usage"])
-                self.assertTrue(halted)
+                self.assertFalse(closed)
 
     def test_assess_missing_or_malformed_event_identifiers_fail_closed(self):
         absent = object()
-        for index in range(3):
+        for index in (0, 2):
             for field in ("threadId", "turnId"):
                 for value in (absent, None, "", 7, True):
                     with self.subTest(event=index, field=field, value=value):
@@ -1029,18 +1045,85 @@ class ReaderRuntimeTest(unittest.TestCase):
                             target.pop(key)
                         else:
                             target[key] = value
-                        result, halted = self.assess_notifications(events)
+                        result, closed = self.assess_notifications(events)
                         self.assertEqual(result["reason"], "invalid_events")
                         self.assertIsNone(result["proposal"])
                         self.assertIsNone(result["usage"])
-                        self.assertTrue(halted)
-        for index in range(3):
+                        self.assertFalse(closed)
+        for index in (0, 2):
             with self.subTest(event=index, params=None):
                 events = self.assessor_notifications()
                 events[index]["params"] = None
-                result, halted = self.assess_notifications(events)
+                result, closed = self.assess_notifications(events)
                 self.assertEqual(result["reason"], "invalid_events")
-                self.assertTrue(halted)
+                self.assertFalse(closed)
+
+    def test_missing_malformed_or_unattributed_usage_does_not_authorize_or_reject_output(self):
+        absent = object()
+        values = (absent, None, [], True, {}, {"last": None},
+                  {"last": {}, "total": {}}, {"last": {"inputTokens": -1}})
+        for reader in (False, True):
+            for value in values:
+                with self.subTest(reader=reader, usage=value):
+                    answer, usage, completed = self.assessor_notifications()
+                    if reader:
+                        answer["params"]["item"]["text"] = '{"selected_ids":["c1"],"concerns":[]}'
+                    if value is absent:
+                        usage["params"].pop("tokenUsage")
+                    else:
+                        usage["params"]["tokenUsage"] = value
+                    result, closed = self.assess_notifications([answer, usage, completed], reader=reader)
+                    self.assertEqual(result["reason"], "selected" if reader else "abstained")
+                    self.assertIsNone(result["usage"])
+                    self.assertFalse(closed)
+            for field in ("threadId", "turnId"):
+                for value in (absent, None, "", 7, True):
+                    with self.subTest(reader=reader, field=field, value=value):
+                        answer, usage, completed = self.assessor_notifications()
+                        if reader:
+                            answer["params"]["item"]["text"] = '{"selected_ids":["c1"],"concerns":[]}'
+                        if value is absent:
+                            usage["params"].pop(field)
+                        else:
+                            usage["params"][field] = value
+                        result, closed = self.assess_notifications([answer, usage, completed], reader=reader)
+                        self.assertEqual(result["reason"], "selected" if reader else "abstained")
+                        self.assertIsNone(result["usage"])
+                        self.assertFalse(closed)
+            answer, usage, completed = self.assessor_notifications()
+            if reader:
+                answer["params"]["item"]["text"] = '{"selected_ids":["c1"],"concerns":[]}'
+            usage["params"] = None
+            result, closed = self.assess_notifications([answer, usage, completed], reader=reader)
+            self.assertEqual(result["reason"], "selected" if reader else "abstained")
+            self.assertIsNone(result["usage"])
+            self.assertFalse(closed)
+
+    def test_inconsistent_usage_is_unknown_but_invalid_answer_still_refused(self):
+        answer, usage, completed = self.assessor_notifications()
+        usage["params"]["tokenUsage"]["total"]["inputTokens"] = 100
+        result, closed = self.assess_notifications([answer, usage, completed])
+        self.assertEqual(result["reason"], "abstained")
+        self.assertIsNone(result["usage"])
+        self.assertFalse(closed)
+        answer["params"]["item"]["text"] = 'not JSON'
+        result, closed = self.assess_notifications([answer, usage, completed])
+        self.assertEqual(result["reason"], "invalid_output")
+        self.assertEqual(result["validation_reason"], "invalid_json")
+        self.assertIsNone(result["usage"])
+        self.assertFalse(closed)
+
+    def test_unknown_usage_assessment_preserves_parked_selector_context(self):
+        with ReaderRuntime(self.config, self.root / "scratch") as runtime:
+            runtime.select(self.dialogue, self.cards)
+            parked = (runtime.process, runtime._thread_id, runtime._turns, runtime._last_input)
+            with patch.object(runtime, "_turn", return_value=('{"proposal":null}', None)):
+                result = runtime.assess(self.observation(), [])
+            self.assertEqual(result["reason"], "abstained")
+            self.assertIsNone(result["usage"])
+            self.assertEqual((runtime.process, runtime._thread_id, runtime._turns, runtime._last_input), parked)
+            self.assertEqual(runtime.select(self.dialogue, self.cards)["reason"], "selected")
+            self.assertEqual(runtime._thread_id, parked[1])
 
     def test_assessment_diagnostics_separate_raw_json_from_validator_failures(self):
         valid = {"proposal": {"kind": "episode", "summary": "User selected R5.", "body": "A user decision.",
@@ -1080,18 +1163,18 @@ class ReaderRuntimeTest(unittest.TestCase):
             with self.subTest(expected=expected, raw=raw):
                 events = self.assessor_notifications()
                 events[0]["params"]["item"]["text"] = raw
-                result, halted = self.assess_notifications(events)
+                result, closed = self.assess_notifications(events)
                 self.assertEqual(result["reason"], "invalid_output")
                 self.assertEqual(result["validation_reason"], expected)
                 self.assertEqual(result["usage"]["input_tokens"], 120)
-                self.assertFalse(halted)
+                self.assertFalse(closed)
                 self.assertEqual(assessment_diagnostic(result),
                                  {"runtime_reason": "invalid_output", "validation_reason": expected})
         events = self.assessor_notifications()
-        result, halted = self.assess_notifications(events[1:])
+        result, closed = self.assess_notifications(events[1:])
         self.assertEqual(result["validation_reason"], "answer_missing")
         self.assertIsNotNone(result["usage"])
-        self.assertFalse(halted)
+        self.assertFalse(closed)
 
     def test_reader_contract_offers_more_than_eight_under_exact_prompt_bytes(self):
         cards = [{**self.cards[0], "id":"c" + str(i)} for i in range(9)]
@@ -1104,11 +1187,11 @@ class ReaderRuntimeTest(unittest.TestCase):
 
     def test_delivery_grounding_rejection_preserves_reason_usage_and_no_retry(self):
         with patch("recording_contract.validate_answer", side_effect=ValueError("delivery_source_evidence_missing")):
-            result, halted = self.assess_notifications(self.assessor_notifications())
+            result, closed = self.assess_notifications(self.assessor_notifications())
         self.assertEqual(result["reason"], "invalid_output")
         self.assertEqual(result["validation_reason"], "delivery_source_evidence_missing")
         self.assertEqual(result["usage"]["input_tokens"], 120)
-        self.assertFalse(halted)
+        self.assertFalse(closed)
         self.assertEqual(assessment_diagnostic(result), {"runtime_reason":"invalid_output",
                           "validation_reason":"delivery_source_evidence_missing"})
 
@@ -1219,11 +1302,11 @@ class ReaderRuntimeTest(unittest.TestCase):
                       TypeError("invalid_exact_quote"), ValueError({"private": "response"})):
             with self.subTest(error_type=type(error).__name__):
                 with patch("recording_contract.validate_answer", side_effect=error):
-                    result, halted = self.assess_notifications(self.assessor_notifications())
+                    result, closed = self.assess_notifications(self.assessor_notifications())
                 self.assertEqual(result["reason"], "invalid_output")
                 self.assertEqual(result["validation_reason"], "unknown")
                 self.assertIsNotNone(result["usage"])
-                self.assertFalse(halted)
+                self.assertFalse(closed)
                 self.assertNotIn("private", json.dumps(result))
 
     def test_assess_repeated_valid_ids_select_one_host_record_without_passage_claim(self):
@@ -1232,9 +1315,9 @@ class ReaderRuntimeTest(unittest.TestCase):
             "kind": "episode", "summary": "A fallible note.",
             "body": "This claim is not certified by syntactic source selection.",
             "evidence_ids": ["e001", "e001"]}})
-        result, halted = self.assess_notifications(events)
+        result, closed = self.assess_notifications(events)
         self.assertEqual(result["reason"], "proposed")
-        self.assertFalse(halted)
+        self.assertFalse(closed)
         self.assertEqual(result["usage"]["input_tokens"], 120)
         self.assertEqual(len(result["proposal"].evidence), 1)
         citation = result["proposal"].evidence[0]
@@ -1278,12 +1361,12 @@ class ReaderRuntimeTest(unittest.TestCase):
                 self.assertLessEqual(len(json.dumps(value).encode()), 256)
                 self.assertNotIn("private", json.dumps(value))
 
-    def test_assessment_diagnostics_do_not_change_null_or_usage_failures(self):
-        result, halted = self.assess_notifications(self.assessor_notifications())
+    def test_assessment_diagnostics_do_not_turn_missing_telemetry_into_failure(self):
+        result, closed = self.assess_notifications(self.assessor_notifications())
         self.assertEqual(result["reason"], "abstained")
         self.assertIsNone(result["proposal"])
         self.assertIsNotNone(result["usage"])
-        self.assertFalse(halted)
+        self.assertFalse(closed)
         self.assertNotIn("validation_reason", result)
         self.assertEqual(assessment_diagnostic(result), {"runtime_reason": "abstained", "validation_reason": "unknown"})
         for mode in ("missing_usage", "timeout", "provider_error"):
@@ -1295,11 +1378,11 @@ class ReaderRuntimeTest(unittest.TestCase):
                     events.pop()
                 else:
                     events[-1]["params"]["turn"]["status"] = "failed"
-                result, halted = self.assess_notifications(events)
-                expected = "usage_unknown" if mode == "missing_usage" else mode
+                result, closed = self.assess_notifications(events)
+                expected = "abstained" if mode == "missing_usage" else mode
                 self.assertEqual(result["reason"], expected)
                 self.assertIsNone(result["usage"])
-                self.assertTrue(halted)
+                self.assertFalse(closed)
                 self.assertNotIn("validation_reason", result)
                 self.assertEqual(assessment_diagnostic(result), {"runtime_reason": expected, "validation_reason": "unknown"})
 

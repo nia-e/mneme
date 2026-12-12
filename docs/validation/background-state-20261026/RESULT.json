@@ -1,0 +1,590 @@
+{
+  "actual_evidence_tiers": [
+    "source_proof",
+    "component_test",
+    "installed_artifact"
+  ],
+  "baseline_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "checks": [
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.14 -m unittest discover -s integrations/codex -p 'test_*.py' -q",
+      "local_log": "target/background-state-20261026/final/integration-all-03.log",
+      "seconds": 75.821,
+      "sha256": "6e932fc5d70712d4b431e36f4d0102391d38dd6a64fb7297be36cefb5797a825",
+      "skipped": 25,
+      "status": "passed",
+      "tests_run": 2378
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.14 -m unittest discover -s tools -p 'test_*reader*probe*.py' -q",
+      "local_log": "target/background-state-20261026/final/tool-reader-probes.log",
+      "sha256": "a474ab5a4c686b8970b287fa112132afddd271d5b916d98933a821c0b1299072",
+      "status": "passed",
+      "tests_run": 33
+    },
+    {
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.14 -m unittest discover -s tools -p 'test_declarative_smoke.py' -q",
+      "local_log": "target/background-state-20261026/final/tool-declarative-smoke.log",
+      "sha256": "31b2986b9460762be5312f3248c254badfe56e211003083a87974b26984ee937",
+      "status": "passed",
+      "tests_run": 4
+    },
+    {
+      "artifact_receipt": "artifact-qualification.json",
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.14 target/background-state-20261026/package/current-native-qualification/qualify.py receipt-06.json",
+      "sha256": "b8628066055edb8c251221c5a9112ad36799f5b6ee185f160549d4cfcd9bf4d1",
+      "status": "passed"
+    },
+    {
+      "artifact_receipt": "copied-adoption.json",
+      "cases": 8,
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3.14 target/background-state-20261026/final/copied_adoption.py",
+      "sha256": "543b3eb0f05bf5abe516db26ba609f3f1e593cc583c07a0dd3cdebaf403e6562",
+      "status": "passed"
+    },
+    {
+      "command": "git diff --check",
+      "status": "passed"
+    }
+  ],
+  "created_utc": "2026-10-26T19:37:59.164840+00:00",
+  "current_source_is_commit": false,
+  "declared_classes": [
+    "public-interface",
+    "capability",
+    "transport-package",
+    "storage-admission",
+    "storage-publication",
+    "stale-writer-compatibility"
+  ],
+  "downstream_routing": [],
+  "gate_dispositions": {
+    "API-01": {
+      "evidence": "Bounded explicit adopter arguments/plan/receipt codecs and checked background policy constructors; test_background_adopt CLI malformed/bounds cases, test_background_policy/config.",
+      "status": "satisfied"
+    },
+    "API-02": {
+      "evidence": "Adopter argparse exposes exactly inspect/plan/apply/recover, all dispatched by CLI tests. No native MCP catalog or command alias changes.",
+      "status": "satisfied"
+    },
+    "API-03": {
+      "evidence": "Adopter has one deterministic JSON representation, shared with function outcomes; no second human/MCP transport. Existing activity CLI remains unchanged.",
+      "status": "satisfied"
+    },
+    "API-04": {
+      "evidence": "README and transition guide name one-time explicit adoption, current format, unsupported legacy opens and non-binary-only rollback. Inspector diagnostics distinguish unsupported/current/missing state.",
+      "status": "satisfied"
+    },
+    "API-05": {
+      "evidence": "Ordinary same-format opens need no migration; session-entry diagnostics are read-only. Operator inspect/plan/apply/recover examples match tested argparse.",
+      "status": "satisfied"
+    },
+    "CAP-01": {
+      "evidence": "Pure operation projections explicitly enumerate read/core/context/recall/record/maintenance. InputGrant distinguishes overlap read from exact-selector record guidance; matrix tests cover enabled/denied combinations. No native public capability-profile additions.",
+      "status": "satisfied"
+    },
+    "CAP-02": {
+      "evidence": "Current configuration, relevant grants and target catalog identity checked before assessment/native writes; test_background_effects and reader revocation tests assert denied work never reaches provider/SAVE/concern.",
+      "status": "satisfied"
+    },
+    "CAP-03": {
+      "evidence": "No native profile, CLI help, MCP catalog or raw transport dispatch authority changes. New authority is internal worker effect admission, tested at CAP-01/02/05.",
+      "status": "not_applicable"
+    },
+    "CAP-04": {
+      "evidence": "Semantic owner/policy contract, exact native replay proof, local worker/transaction leases and acknowledgement receipts remain distinct; semantic match never authorizes unknown-write replay or native reacquisition.",
+      "status": "satisfied"
+    },
+    "CAP-05": {
+      "evidence": "Foreground-only rebind, exact captured-digest background replay, worker identity/lease checks, revoked recording/maintenance/concern tests and both-host handoff lifecycle tests.",
+      "status": "satisfied"
+    },
+    "COMPAT-01": {
+      "evidence": "Report matrix names absent/legacy/current/additive/unknown/torn/interrupted behavior and be3fd124 source horizon. Old installer recovery/uninstall inventories preserved; current trust still requires current closed helper inventory.",
+      "status": "satisfied"
+    },
+    "COMPAT-02": {
+      "evidence": "Store identity/inode/redirect checks before commit; named columns and loaded-key projections preserve additive/hidden data without resurrecting removed fields. Effects recheck relevant grants/catalog with current exact proof.",
+      "status": "satisfied"
+    },
+    "COMPAT-03": {
+      "evidence": "Both historical JSON entrypoints become durable unsupported-schema fences under old writer locks before publication; genuine prior reader/recording callbacks refuse unchanged for both host codecs.",
+      "status": "satisfied"
+    },
+    "COMPAT-04": {
+      "evidence": "Event IDs/call IDs/finality independent of optional usage; exact replay versus unknown outcome distinct. Late settlement cannot clear newer claim; prior write dispositions never refresh/replay.",
+      "status": "satisfied"
+    },
+    "COMPAT-05": {
+      "evidence": "Explicit source-bound adopter retains preimages/events/calls/jobs/uncertainty; no ordinary conversion/reset. Unproven old prepared context retired with adoption pointer, no invented owner/workspace proof.",
+      "status": "satisfied"
+    },
+    "COMPAT-06": {
+      "evidence": "Checked-in genuine be3fd124 capsules cover Codex/Claude idle/reserved/uncertain-write/legacy-consumed plus direct predecessor imports; old-writer refusal, crash recovery, current reopen and copied current package tested.",
+      "status": "satisfied"
+    },
+    "DIST-01": {
+      "evidence": "Native transport implementation unchanged. Aggregate helper/native-client tests retain adapter behavior; copied current helpers exercise actual HTTP initialize/catalog/status/refusal. No changed stdio-vs-HTTP semantics are claimed.",
+      "status": "satisfied"
+    },
+    "DIST-02": {
+      "evidence": "Removed cumulative spend gates, retained per-call frames/prompt/answer/deadline and native byte bounds, worker slots, owner cadence, bounded keyed projections and output pages. Unknown/unresolved history does not become a runnable quota.",
+      "status": "satisfied"
+    },
+    "DIST-03": {
+      "evidence": "No Rust/Cargo/backend feature change. Copied native artifacts retain verified cozo/default/fastembed (and HTTP for MCP) feature receipts; no new platform/backend matrix claim.",
+      "status": "not_applicable"
+    },
+    "DIST-04": {
+      "evidence": "Copied-artifact receipt binds all current Python files, native hashes/features/version/help, baseline native commit and copy stability. Current code is a working-tree snapshot, not falsely labeled committed or deployed.",
+      "status": "satisfied"
+    },
+    "DIST-05": {
+      "evidence": "Finite isolated macOS owner initialize/catalog/status/absent-owner refusal, identity-checked shutdown, independent lease reopen and temporary cleanup; no auth reads or provider calls.",
+      "status": "satisfied"
+    },
+    "OPEN-01": {
+      "evidence": "Canonical root plus host/session identity selects one shared lock/database; directory aliases contend, cross-host fallback rejected, workspace binding retained.",
+      "status": "satisfied"
+    },
+    "OPEN-02": {
+      "evidence": "Regular private single-link files, inode/marker checks and symlink/hardlink refusal; canonical configured directory aliases intentionally supported. Parent replacement and wrong-workspace tests preserve preimages.",
+      "status": "satisfied"
+    },
+    "OPEN-03": {
+      "evidence": "Shared reader lock spans SQL transactions; publication/adoption additionally hold nonblocking worker and legacy recorder locks. Callback and release/rebind tests enforce lease/currentness fences.",
+      "status": "satisfied"
+    },
+    "OPEN-04": {
+      "evidence": "Positive absent/current/explicit legacy/torn/unknown classification; both inventory lanes, unknown siblings and missing liveness fields remain visible/refused, never empty fallback.",
+      "status": "satisfied"
+    },
+    "OPEN-05": {
+      "evidence": "Read-only classification before write-open/sidecars; WAL-header refusal, bounded detached hot-journal qualification and source preimage recheck before recovery. Wrong owner/format does not mutate originals.",
+      "status": "satisfied"
+    },
+    "OPEN-06": {
+      "evidence": "Shared store API consumed by reader/recording/handoff/registry/diagnostics/probes; inspect and inventory noncreating. Explicit adopter uses matching identity/path/lock protocol with separate verified import.",
+      "status": "satisfied"
+    },
+    "PUBLISH-01": {
+      "evidence": "Private bounded stage; fresh empty bootstrap versus explicit legacy import distinguished. Closed source/backup/stage inventories, bounded schema/content validation before publication.",
+      "status": "satisfied"
+    },
+    "PUBLISH-02": {
+      "evidence": "Fresh nonce/hash and no-replace publication; adoption binds exact code/plan/preimages and checks before replace under cooperative locks. No universal same-user hash-CAS claim.",
+      "status": "satisfied"
+    },
+    "PUBLISH-03": {
+      "evidence": "Reader/worker/old-recorder locks span stage/fences/publication/recovery; interrupted stages retain operation identity and proof. No dropping evidence to force retry.",
+      "status": "satisfied"
+    },
+    "PUBLISH-04": {
+      "evidence": "POSIX payload and namespace barriers for stage, both fences and final database. Fresh bootstrap flag retries a crossed rename/directory-fsync failure before work; adoption fsync failure matrix and actual crash cuts.",
+      "status": "satisfied"
+    },
+    "PUBLISH-05": {
+      "evidence": "Complete verified stage before activation; both old JSON fences before current database publication. Current open requires coherent pair; intermediate states refuse, not mixed execution.",
+      "status": "satisfied"
+    },
+    "PUBLISH-06": {
+      "evidence": "Only recognized exact empty-stage fresh retry or exact receipt adoption recovery; immutable adoption identity accepts legitimate later writes without restoring stale stage. Unknown/nonempty/conflicting residue retained.",
+      "status": "satisfied"
+    },
+    "PUBLISH-07": {
+      "evidence": "Deterministic durable cuts, actual os._exit fresh/adoption cuts, dirty rollback journal, source/stage drift, contention and directory-fsync failures exercised. Tested POSIX paths, not power-loss certification or Windows execution.",
+      "status": "satisfied"
+    }
+  },
+  "limitations": [
+    "No live new-runtime installation, hook/service change, adoption, reset, graph/body migration or provider call.",
+    "Copied native binaries are existing verified be3fd124 builds; Rust source/features unchanged. Python working tree is hashed, not committed.",
+    "macOS copied artifact only; Windows native paths and new Pi/Nix artifact installations not exercised.",
+    "Activity remains body-free best-effort observation, not exact pending-state authority.",
+    "Local target logs/inventory/candidate files are nonportable receipts; checked-in source fixtures and this copied receipt preserve reproducible boundaries.",
+    "No matched-compute or memory-quality evaluation is claimed."
+  ],
+  "schema": "mneme.background-state-qualification.v1",
+  "selected_packs": [
+    {
+      "downstream_routing": [],
+      "operation_class": "public-interface",
+      "reference": ".agents/skills/mneme-change-gates/references/public-interface.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "API-01",
+        "API-02",
+        "API-03",
+        "API-04",
+        "API-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "capability",
+      "reference": ".agents/skills/mneme-change-gates/references/capability.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "CAP-01",
+        "CAP-02",
+        "CAP-03",
+        "CAP-04",
+        "CAP-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "transport-package",
+      "reference": ".agents/skills/mneme-change-gates/references/transport-package.md",
+      "required_evidence_floor": "installed_artifact",
+      "required_gates": [
+        "DIST-01",
+        "DIST-02",
+        "DIST-03",
+        "DIST-04",
+        "DIST-05"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "storage-admission",
+      "reference": ".agents/skills/mneme-change-gates/references/storage-admission.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "OPEN-01",
+        "OPEN-02",
+        "OPEN-03",
+        "OPEN-04",
+        "OPEN-05",
+        "OPEN-06"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "storage-publication",
+      "reference": ".agents/skills/mneme-change-gates/references/storage-publication.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "PUBLISH-01",
+        "PUBLISH-02",
+        "PUBLISH-03",
+        "PUBLISH-04",
+        "PUBLISH-05",
+        "PUBLISH-06",
+        "PUBLISH-07"
+      ]
+    },
+    {
+      "downstream_routing": [],
+      "operation_class": "stale-writer-compatibility",
+      "reference": ".agents/skills/mneme-change-gates/references/stale-writer-compatibility.md",
+      "required_evidence_floor": "component_test",
+      "required_gates": [
+        "COMPAT-01",
+        "COMPAT-02",
+        "COMPAT-03",
+        "COMPAT-04",
+        "COMPAT-05",
+        "COMPAT-06"
+      ]
+    }
+  ],
+  "selector": {
+    "exact_command_local": "target/background-state-20261026/final/selector-command.json",
+    "exact_command_sha256": "28c22f3b3a4f468eb2ee859cecaee1280315351589c5a626a283ff0857cf1523",
+    "omissions": [],
+    "path": "selector.json",
+    "required_evidence_floor": "installed_artifact",
+    "sha256": "2e107230d59f5910d4cdc9df8c94e3fb8799bdae9e4c70fa6ae7f2c1d58f70e5",
+    "status": "selected",
+    "unclassified_paths_and_attestations": "See the complete selector.json, including every path and rationale."
+  },
+  "sibling_surfaces": [
+    "Codex and Claude codecs, reader and recording, native and legacy policy",
+    "foreground/replay/background selection, maintenance and concern writes",
+    "current/retained bundles and current closed-inventory trust",
+    "ordinary open/read/inspection/fresh publication/adoption/recovery",
+    "optional session activity, async reader probe and declarative smoke"
+  ],
+  "source_sha256": {
+    "docs/README.md": "6c0cf2cc6eeafd8589c275af221267f89a5d6386d52154213e544b5c73bf46d0",
+    "docs/architecture.md": "3c751c2efa7c55f453252cba1800d38531c55d829482d78289107386f96195e3",
+    "docs/background-session-transition.md": "9e1b6a2519b0afa534536710fe86083849c31159c93f30aac585b055de4c669b",
+    "docs/declarative-config.md": "a9d0845d6e8b6c2f978b0bde1cc66425daa2cb96fd6c8220dd4ff0c308544cf0",
+    "docs/evaluation/background-state-20261026/TRANSITION.md": "f979db0adb204cb65b5d43d05831292c60400d31f05e3db592dae5addeb026b1",
+    "docs/tag-stewardship.md": "aedf778d96e55de44a87aa71485535a9173360c56fae42523616984401c979bc",
+    "integrations/codex/README.md": "1632f2747aa1f74eb0ebd0956ff104a3ba999e964c5089bcfc7016168fe45f06",
+    "integrations/codex/assessment.py": "d6f704f4fbb224264bf7a8022d7f65199759d6e5c9300232e77f568dfe87450e",
+    "integrations/codex/background_adopt.py": "4105a70ad6cff63a12f772719bee34681e2a392003c1a64f4bb4b65c81689596",
+    "integrations/codex/background_config.py": "c7d5f6d047447caeef14ed108b6b0a9d0c71339bf0a14672337a74661a421230",
+    "integrations/codex/background_policy.py": "21c58a5f425f83836d47ab3e10ce3c37cdc49184911357e7a264051fff70c93a",
+    "integrations/codex/background_state.py": "47c61500eb2f6878c928fdc6ce75690c4d1ce07da226ffe1556359d65ec6e76e",
+    "integrations/codex/claude_config.py": "e28ca80f337d6bd60803035a2781e5e99e4a96a521e0486ee437e06bc69dd548",
+    "integrations/codex/claude_runtime.py": "37391bb73a76b765c521b77621f998627bc01816fd06f813f9ee411db00bd016",
+    "integrations/codex/fixture_recording.py": "6e4ef069744cdc9d6f2831908d0a20f1471afce8bcf4b3de9670a68747113785",
+    "integrations/codex/fixtures/background-state-be3fd124/README.md": "2c9e30b418afaaad34ee49f00597a29010de43467eb97820d772045f03c911ca",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json": "7eda8dabdf7ab72ae00ad281d72a787c0d04d4af4408ea5703f6f4a13e673dcf",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3": "7690cb29e122c0d1b6b6f1170e07f1e399f6eb2efca4ef488c324f072f562b10",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json": "00bd49ae3aef87ed1caa5260fb439b6add1a269b811fe9f6273433f912dfae6f",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json": "472c582c17c5344894e625c246ac3be98c83100c9384abd3c36e6acb42842e2c",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json": "f7b77524c26eb28a93b7b7ad7998f9992e98f70a1be8a3ba1d56702e540c1c7e",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3": "c92897ba98ee12727eb94c6d1a96f47e4bae2c8b0ea410b35690fd043900e1ee",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json": "459a1e0606256ae9a99ef00aa637957984d8dbafdac7cdece4a0c3a16501e442",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json": "0f8e5df15d5ab8bb5049dba394e8062ce5d807806ff22010e2fbd5eb45904061",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json": "8d5d343b4c1a8844215624ed69433762d55141ae48507100e65c3e0ec33adb77",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3": "531275dcacc9c44d44a4c88b34e7b325a635a10c29ce4316aaba0185b10322d0",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json": "9334de2eca4f1ddadc7fd553693675457bdbb25f3a9db4679fb019dc300bc362",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json": "47ca442f08c4389582b6acdd74710ca551cab84a95c0ec49e823b7b28c6bdf9b",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json": "111e7166e7daf75c5098910cea1b47eb61602977943aab402a2dea8a0778a8c6",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3": "398f68e405785d3845558c53d266f70934592c59e5bf93d55db86ccf6a5127c7",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json": "11f327f9caa3cedac9abb14b7e7213bf6e6201b7486c07be3f0fc4533fef0405",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json": "feadc4452ea6fa78839a96ceee557c0e83bb41dcc7b0f31bf638aa311fa5f523",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json": "a91f1f4b1b4842c862d827b7648534aa014b20147f55ee37e8d6c26f2a2042a1",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3": "0230459d7cdbcb17ad3c1a35a9b7c9052e260320a88cd4e9ed327fbca65afb03",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json": "e5367d626688ebb2e5e1849b6ad7886ea20c404686549654932752f2ffce650f",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json": "9aff1ed3525409f62d7dc3bc1bc706bea8371503fea8716d159d0e2f889b105c",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json": "583c4438f7a6a3d396d7505d0538efa4ebcdb1bcf719db84aca8a44c1648b10b",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3": "8f97605c1e4029b47860d0c83621eb2303feee132f8496a5c4ddb7c6f2b00e4c",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json": "90471f9e0cfcbc6a073bcd2b2650f674970da0fa8ab20b6099104aeef8cf1a4f",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json": "e7dc0e1301a960a3ffef08a0fe387734364576cd4755ee136366427e69ca8766",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json": "94cff4860b3943364a6921db3a1be011767d02d70acdbeef88f0917f3191e554",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3": "974e398a43207a0194c81685a33a2fdf3e4714d6d1a11476c21b6a2c0f92cfbd",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json": "16941d506d3d85845c6e4669c00005748c7545798c89c751e2200b23b46e9757",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json": "f49b006c4f1b32a3c529ba9913378584cd530e688add6b011ff9ec4741dc1b4d",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json": "828ddd2205ae35aea9631fdcf11b138fb839f2c50bea04c90313e1a7c10c5ef9",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3": "2de0db6ecd99de94c8b626c471c00bcff870aefc73426eed48c3c6694a0bc1e0",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json": "7c0a3817fce87b6b0c597cfee5d8ba0e32ccb315a3d1cdb6584c7a7b0c8642e9",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json": "3ac89b1c5365c39baf0e3acab4e32360c100d82e3b9b63338c47e14dac2f7077",
+    "integrations/codex/fixtures/background-state-be3fd124/generate.py": "f8ad79902b314fdf99bd51f97c556ba6367ec2a473e90ba94dea84106c28890f",
+    "integrations/codex/fixtures/background-state-be3fd124/generation.json": "ba87ff1204dac85907d3a6390c2cf5b7da5ee2389fab4cd2550e2cc1c4617594",
+    "integrations/codex/fixtures/background-state-be3fd124/manifest.json": "ef5eff451ca8e05bd8d7b8a6b386505c9e86a23b5dddf72dee9df09191be3e4b",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json": "5bb8e74f9ff045a65aaf53ae22dc529bcc76e9d58af52f6016b22315af892903",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json": "a4403377b5e1271434a8fc222290be9dc156e727637c15a7968469f3e0e43aa6",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json": "9f3c4254160df7842c93a18e820eb45387ff59cec8a7dd0338e06a35ee680f42",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py": "7adf28a101cf729214d3ba951a1e8b1af925f2793969def158ee4468f51f06fd",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json": "649a90955bf43495ca0f107595468d3e4ee3e8181e654015b58ae7a7f21e755e",
+    "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json": "e96c913306e8d1964cad5ca71e7368c274315dc1ed9a2f59c144cfebd419fa92",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py": "6f21323967209e837654465189fb938e310bb21d6fdf15ca375635ecf342554d",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py": "5c3739a3c44f11a37ac96ccc04f83f254232e97d88ca5dd95ee9e7c833f505c4",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py": "bc83e0b21a9b27ba086d465020a8e235358d051044305b0a4088d357750b4fab",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py": "93bb7632d9a1312ac39548dd4bf7e3d7c9f461cf2cefbf496fd2a343d9022127",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py": "12988e801b2280f8cdcd7477ff76504b7c2f3460665015e999c5f511e154084f",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py": "61ace3b5da8de329da266c0e6aa16de68af9887c49c3ff54cf1af79a6f92eb5f",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319",
+    "integrations/codex/fixtures/background-state-be3fd124/probe.py": "bfd0306378f5f708784f292dbb785d40af84f52110987b9e101b21d60cba7614",
+    "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json": "52191f5fad6d08d37154627e84b91663e299a002be3ade1df2575e32122e261f",
+    "integrations/codex/fixtures/codex-install-inventory-revision44.json": "c8276d875158866d085a596bcdec59b4a9a3e6be3dd33e226316588261a68059",
+    "integrations/codex/hooks.py": "6afafb80e348bf52f9ee8a4cddce46a10eb69088bab93033e48b4a3091c1f069",
+    "integrations/codex/install.py": "5bc2374f8f83948918ba45ce62448d759fb75326cc83633c5ccabe8695138287",
+    "integrations/codex/install_test_support.py": "dda5334b9d11aee2c216feeb843e968581abd5d80f9475d4a406fc2b50bf82a6",
+    "integrations/codex/librarian_policy.py": "877b9ce88afde56bad3cb1a838fd1dc31fa9175719cbc008e9ff0e4d9bb16787",
+    "integrations/codex/reader_runtime.py": "a50ef6a8ed5e3da37d587752a9785a1b223ef98743976f0d1539de4a153349d1",
+    "integrations/codex/reader_worker.py": "f8b9baebe7b88ca0bbf3e8d7d1b27f5c7027dbf596e8e0ed695038754cfb85fe",
+    "integrations/codex/recording_jobs.py": "0e5024d4ea11718f399801b5128494b88d8294b534b5af54271dfca81ce92366",
+    "integrations/codex/registry_config.py": "73d617d677c2ea47c46cd000be234a2643a17eedc297aff877260a3f2c2f768f",
+    "integrations/codex/registry_recording.py": "0232abeac3a41d4b7aea8cbab73e8db514529e20157b153cf460320e63443fef",
+    "integrations/codex/registry_runtime.py": "cee132f34ec466362671a0ae036764528f68fe6bd3d51e52f3961919574a341e",
+    "integrations/codex/stewardship.py": "875cb7f73ac645de10764eb2e053fa432e41a47d8d66905f29dbdaf68c890ca8",
+    "integrations/codex/target_policy.py": "15d0dce6ee2416ca630b3b305032cccfda230b07a789a48228fe06c97eca9ff0",
+    "integrations/codex/test_assessment.py": "e6bb2900dea508265224cb6a43481fb0a6f69332ff40f4121a713bf13eabb208",
+    "integrations/codex/test_background_adopt.py": "c94482421ce64ac82fd0a5bf92f7e9bae0f8e4830687fbb93cc336ecf0bd07a9",
+    "integrations/codex/test_background_config.py": "632c1e6928df1f7ad49d62b940abf63616afd75d09f271233ce25bd52e279403",
+    "integrations/codex/test_background_effects.py": "3f373afd5fdf3a67a85c1c8a27a10c9ecf34a913e69fc29c960dd2e9db5a6808",
+    "integrations/codex/test_background_policy.py": "b9950abec6eb6b66e5fd3b54bb06876bb07f1d162434610b4ec5b700308149db",
+    "integrations/codex/test_background_state.py": "97fca48236661edba80bb8248c6d28ba954b768ac2e694f140a92a34e584329d",
+    "integrations/codex/test_background_state_fixtures.py": "3534e02adb1d60a64004404e37b63c9e06551d688022cf7949e919171bd401f3",
+    "integrations/codex/test_claude_config.py": "27c75f4da9d27e17b866d83ab388b7180f61b1ea12008c4c35a5f1747e716763",
+    "integrations/codex/test_claude_runtime.py": "7e62f676ccc02a35241cdfbfc6fcf4cea68d340eca7db65f68b0cfe9f524358f",
+    "integrations/codex/test_claude_touchstone_handoff.py": "f92a020b68fd797e7a50ecd4ba44fa9bdbe7db608c3c8961f50e1cc74a9a6cbc",
+    "integrations/codex/test_discovery_child_replay.py": "bf5381b2c31d6d9dcb680098d59441d48c8a6426047cc39998ced36e921ce585",
+    "integrations/codex/test_dynamic_native_tools.py": "8fe0699ec57b9b830538242ecd308f35d8e4244b78cf9b802f01a96fcb74015b",
+    "integrations/codex/test_episode_reader_flow.py": "86034b8c08a575c799e7f735ee84475ab6a95140c50b74f7456470eb90d7e5e1",
+    "integrations/codex/test_global_preference_reader.py": "18a5ec5b58653bb8240e61ab636fb22576b9dbf58c0909be4f07b27a92d59f97",
+    "integrations/codex/test_global_preference_recording.py": "a7a4debf57459719ab2c625fe6582b9e3d09ecb26d11f7972af92b1fe92e20e6",
+    "integrations/codex/test_hook_trust.py": "48a1c0216d14ed79bc7fd52f3721b67dc9942a14c0023c25313812629cf693bf",
+    "integrations/codex/test_hook_wakeup.py": "7964fbd871fa93b93d14073ad8d3b361101cb00a82e0d7d85c29a01bb7d5b2f1",
+    "integrations/codex/test_hooks.py": "5bada15240ff40b4d6de85d494880e2e9ddace8cb8d0a6cb802d495b2ab83f20",
+    "integrations/codex/test_install.py": "ad5f7721c314b1ad93bc3a57b265f1f7ee011977899c6210a00c370dd1fd3f52",
+    "integrations/codex/test_install_native.py": "2fd22e480b1416b0af5ec53e649c0812f27f64578ea7659c36dfa24b7203da67",
+    "integrations/codex/test_install_registry.py": "3e12a41fc461f0d61017b8364982b67cb3e813c5a3d8b889d9bee9035aaed7a7",
+    "integrations/codex/test_librarian_policy.py": "ec37784d5583a77fd83d3b56243ab1da04d50df9d7a508bad0caca22984d6c25",
+    "integrations/codex/test_native_config.py": "afc78f6cfb2b1032e4a00230b5f901777109709bd2fd7411167325a292498c72",
+    "integrations/codex/test_packaged_capture.py": "ed1aec826a811177a5be9a7941a00723342b3a80833fb10fbaf14d8787d67ce4",
+    "integrations/codex/test_packet_accounting.py": "55944072eef699c381b8ad84ed059779e6b8decfe5a13e8581d4b5ab61b996da",
+    "integrations/codex/test_project_focus.py": "f1b8e51718577c914fd8ba6e35d2e919a1d7b55859fd719dc90ed1658ba3dc1e",
+    "integrations/codex/test_reader_path_config.py": "6a73ef3413a5befe235dc487bf38564fa093350e423f8a30f8612724513778ee",
+    "integrations/codex/test_reader_runtime.py": "cee63483edefe2d0ce43b5cb5b1255e32845f5837147c7c872d9513b1a52c30e",
+    "integrations/codex/test_reader_worker.py": "270cc6662f971d2f7bcdefd6c7ed77f9246aa7d31b6fa9003202b7427cd7204e",
+    "integrations/codex/test_recording_jobs.py": "1e2998cffc8ce29c5cf0449c68061ad591e3cf107a75eb3d21dc7227cca4ca37",
+    "integrations/codex/test_recording_maintenance.py": "9e85a3520c21f86b0cc7390c8eb6226daba2aa43d07b915d805343554d3b1fe8",
+    "integrations/codex/test_registry_lifecycle.py": "f6023021b396e81098290c7d940c143459b4c696cfbd0ae3d87bceebc2f26ff9",
+    "integrations/codex/test_registry_reader.py": "ff6778e15b63e8b4dc533c67a328fb27d8f243ca252aa9c28b060da5f2f58df9",
+    "integrations/codex/test_registry_recording.py": "ebdf49e2f38261fb9342aa98ce193725a0fc858a03f7d8cf749b8b913c3c3d3b",
+    "integrations/codex/test_registry_recording_contract.py": "d022f6299bb66d14a671abf344525d65b9df241fcc7cdb4e89a888259bfd7ba1",
+    "integrations/codex/test_session_activity_workers.py": "48132d64b1a31c349db9492ebcd63f890cbeaccd541bf844e48217b5bc234043",
+    "integrations/codex/test_shared_capture.py": "c1a6e05edcc19cf43641246a8f4b252d3783e127bb5965dcdd99cf8e1cb36467",
+    "integrations/codex/test_state_host.py": "7a9f7b94ef0012d7fac2a2c169b17f8d99dd1a996c86f263490abaf1fd93049a",
+    "integrations/codex/test_stewardship.py": "04e7a7cddea888a2f4a024c5712804edfa7a61dc567db05619cfbc20afe882c4",
+    "integrations/codex/test_tag_config.py": "b4a82ffd41f9fd868c9bc3298bb7455caad6a800cb7a5f85579c4e86f7d61466",
+    "integrations/codex/test_touchstone_handoff.py": "470ffe6aa29144e54e435696ac5f131f6993eb0e386037f3c70a10c8c510507b",
+    "integrations/codex/test_touchstone_nomination_contract.py": "e6af2f1cae84b7c527a179e97f0a68bbd507b0a636deb6f9304cfb6b9fb62fd3",
+    "integrations/codex/test_touchstone_nomination_jobs.py": "462464674294e2e566dc7cb52afeafb31482d88e56c7fc985acf6ef26134431c",
+    "integrations/codex/test_workshop_target.py": "c9303f11fec3a736aa2146284ef29568ddaf7f9260852d878bab8cfe12a78613",
+    "integrations/codex/touchstone_handoff.py": "edaae23a5e6ebd7a924bfd704edefcec47b6d4e2525b9df0ae20da75585c7e65",
+    "target/background-state-20261026/PLAN.json": "6298275c6af48ae15601977e971d37b888a5bce06e0a3e9f7fedfbf3742b4257",
+    "tools/async_reader_session_probe.py": "d56e009c43b87e847d46155124bb418c142b6f4032b2020196d1fcc69241632a",
+    "tools/declarative_smoke.py": "78baaa469bb51c95ad3b11c2e074349ddfc981311ccb9ab89070d10e9c003fc3",
+    "tools/test_async_reader_session_probe.py": "c37ed9b6bd09d827bb5b39747db8aa32ccf7ee4018363219c0f42ba3071fa977",
+    "tools/test_declarative_smoke.py": "02b476f6f01d2d19ba70734fdcc159ca207141941f90e43977032944165c040b"
+  },
+  "status": "source_component_and_copied_artifact_complete_live_transition_not_executed",
+  "touched_paths": [
+    "docs/README.md",
+    "docs/architecture.md",
+    "docs/background-session-transition.md",
+    "docs/declarative-config.md",
+    "docs/evaluation/background-state-20261026/TRANSITION.md",
+    "docs/tag-stewardship.md",
+    "docs/validation/background-state-20261026/REPORT.md",
+    "docs/validation/background-state-20261026/RESULT.json",
+    "docs/validation/background-state-20261026/artifact-qualification.json",
+    "docs/validation/background-state-20261026/copied-adoption.json",
+    "docs/validation/background-state-20261026/selector.json",
+    "integrations/codex/README.md",
+    "integrations/codex/assessment.py",
+    "integrations/codex/background_adopt.py",
+    "integrations/codex/background_config.py",
+    "integrations/codex/background_policy.py",
+    "integrations/codex/background_state.py",
+    "integrations/codex/claude_config.py",
+    "integrations/codex/claude_runtime.py",
+    "integrations/codex/fixture_recording.py",
+    "integrations/codex/fixtures/background-state-be3fd124/README.md",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/claude_code/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/idle/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/legacy_consumed/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/reserved/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/case.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.accounting.sqlite3",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/reader.json",
+    "integrations/codex/fixtures/background-state-be3fd124/cases/codex/uncertain_write/recording.json",
+    "integrations/codex/fixtures/background-state-be3fd124/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/generation.json",
+    "integrations/codex/fixtures/background-state-be3fd124/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/GATES.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/claude-reader-v1.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/codex-reader-v2.json",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/generate.py",
+    "integrations/codex/fixtures/background-state-be3fd124/predecessor/manifest.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior-sources.json",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/assessment.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/capture_source.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/host_files.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/librarian_policy.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/packet_accounting.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/reader_worker.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/recording_jobs.py",
+    "integrations/codex/fixtures/background-state-be3fd124/prior/rollout_primitives.py",
+    "integrations/codex/fixtures/background-state-be3fd124/probe.py",
+    "integrations/codex/fixtures/background-state-be3fd124/producer-modules.json",
+    "integrations/codex/fixtures/codex-install-inventory-revision44.json",
+    "integrations/codex/hooks.py",
+    "integrations/codex/install.py",
+    "integrations/codex/install_test_support.py",
+    "integrations/codex/librarian_policy.py",
+    "integrations/codex/reader_runtime.py",
+    "integrations/codex/reader_worker.py",
+    "integrations/codex/recording_jobs.py",
+    "integrations/codex/registry_config.py",
+    "integrations/codex/registry_recording.py",
+    "integrations/codex/registry_runtime.py",
+    "integrations/codex/stewardship.py",
+    "integrations/codex/target_policy.py",
+    "integrations/codex/test_assessment.py",
+    "integrations/codex/test_background_adopt.py",
+    "integrations/codex/test_background_config.py",
+    "integrations/codex/test_background_effects.py",
+    "integrations/codex/test_background_policy.py",
+    "integrations/codex/test_background_state.py",
+    "integrations/codex/test_background_state_fixtures.py",
+    "integrations/codex/test_claude_config.py",
+    "integrations/codex/test_claude_runtime.py",
+    "integrations/codex/test_claude_touchstone_handoff.py",
+    "integrations/codex/test_discovery_child_replay.py",
+    "integrations/codex/test_dynamic_native_tools.py",
+    "integrations/codex/test_episode_reader_flow.py",
+    "integrations/codex/test_global_preference_reader.py",
+    "integrations/codex/test_global_preference_recording.py",
+    "integrations/codex/test_hook_trust.py",
+    "integrations/codex/test_hook_wakeup.py",
+    "integrations/codex/test_hooks.py",
+    "integrations/codex/test_install.py",
+    "integrations/codex/test_install_native.py",
+    "integrations/codex/test_install_registry.py",
+    "integrations/codex/test_librarian_policy.py",
+    "integrations/codex/test_native_config.py",
+    "integrations/codex/test_packaged_capture.py",
+    "integrations/codex/test_packet_accounting.py",
+    "integrations/codex/test_project_focus.py",
+    "integrations/codex/test_reader_path_config.py",
+    "integrations/codex/test_reader_runtime.py",
+    "integrations/codex/test_reader_worker.py",
+    "integrations/codex/test_recording_jobs.py",
+    "integrations/codex/test_recording_maintenance.py",
+    "integrations/codex/test_registry_lifecycle.py",
+    "integrations/codex/test_registry_reader.py",
+    "integrations/codex/test_registry_recording.py",
+    "integrations/codex/test_registry_recording_contract.py",
+    "integrations/codex/test_session_activity_workers.py",
+    "integrations/codex/test_shared_capture.py",
+    "integrations/codex/test_state_host.py",
+    "integrations/codex/test_stewardship.py",
+    "integrations/codex/test_tag_config.py",
+    "integrations/codex/test_touchstone_handoff.py",
+    "integrations/codex/test_touchstone_nomination_contract.py",
+    "integrations/codex/test_touchstone_nomination_jobs.py",
+    "integrations/codex/test_workshop_target.py",
+    "integrations/codex/touchstone_handoff.py",
+    "target/background-state-20261026/PLAN.json",
+    "tools/async_reader_session_probe.py",
+    "tools/declarative_smoke.py",
+    "tools/test_async_reader_session_probe.py",
+    "tools/test_declarative_smoke.py"
+  ],
+  "transition": {
+    "candidate_sha256": "cc4b086852cb021cea62826cd8ba3a675f633eee98fdcff1d22c8b179b50331a",
+    "device_inventory_summary_sha256": "d7d2be701b63c9d8c5228617f8cce5da9f4bbcb9673476ba70afa9adf3035298",
+    "executed": false,
+    "local_candidate_manifest": "target/background-state-20261026/transition/candidates.json",
+    "mapped_sessions": 512,
+    "operator_guide": "../../background-session-transition.md",
+    "private_prepared_document": "docs/evaluation/background-state-20261026/TRANSITION.md",
+    "private_prepared_document_sha256": "f979db0adb204cb65b5d43d05831292c60400d31f05e3db592dae5addeb026b1",
+    "unmapped_v2_preserved": 797
+  }
+}

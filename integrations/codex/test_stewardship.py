@@ -93,30 +93,56 @@ class JournalTests(unittest.TestCase):
             self.assertFalse(journal.needs_page())
             self.assertEqual(journal.candidates(GUIDE,4),[])
 
-    def test_unknown_spend_survives_reopen_and_shared_session(self):
+    def test_interrupted_assessment_preserves_unknown_usage_without_blocking_other_work(self):
         with self.journal() as journal:
-            token=journal.reserve([target()],GUIDE,self.budget)
+            token=journal.reserve([target()],GUIDE)
             self.assertIsNotNone(token)
         with self.journal() as journal:
-            journal.recover(self.budget)
+            journal.recover()
             self.assertFalse(journal.examined(A,FP,GUIDE))
-            self.assertIsNone(journal.reserve([target(B)],GUIDE,self.budget))
+            self.assertTrue(journal.deferred(A,FP,GUIDE))
+            self.assertEqual(journal.db.execute("SELECT outcome FROM work WHERE id=?",(A,)).fetchone()[0],
+                             "interrupted_assessment")
+            self.assertIsNotNone(journal.reserve([target(B)],GUIDE))
             row=journal.db.execute("SELECT * FROM usage").fetchone()
             self.assertEqual(row["unknown"],1)
-            self.assertEqual(row["input"],self.budget.input_tokens)
+            self.assertEqual((row["attempts"],row["input"],row["output"]),(2,0,0))
 
     def test_known_usage_and_native_rounds_are_owner_shared(self):
         with self.journal() as journal:
             self.assertTrue(journal.reserve_native(self.budget))
             self.assertFalse(journal.reserve_native(self.budget))
-            token=journal.reserve([target()],GUIDE,self.budget)
-            self.assertTrue(journal.settle(token,{"provider_attempt":True,"usage":{"input_tokens":700,"output_tokens":50}},self.budget))
+            token=journal.reserve([target()],GUIDE)
+            self.assertTrue(journal.settle(token,{"provider_attempt":True,"usage":{"input_tokens":700,"output_tokens":50}}))
         with self.journal() as journal:
             row=journal.db.execute("SELECT * FROM usage").fetchone()
             self.assertEqual((row["attempts"],row["input"],row["output"],row["native_rounds"]),(1,700,50,1))
 
+    def test_unknown_or_malformed_usage_settles_once_without_fabricated_totals(self):
+        with self.journal() as journal:
+            for usage in (None,{"input_tokens":"unknown","output_tokens":1},
+                          {"input_tokens":10**100,"output_tokens":1}):
+                token=journal.reserve([target()],GUIDE)
+                self.assertIsNotNone(token)
+                result={"provider_attempt":True,"usage":usage}
+                self.assertTrue(journal.settle(token,result))
+                before=tuple(journal.db.execute("SELECT attempts,input,output,unknown FROM usage").fetchone())
+                self.assertFalse(journal.settle(token,result))
+                after=tuple(journal.db.execute("SELECT attempts,input,output,unknown FROM usage").fetchone())
+                self.assertEqual(after,before)
+                self.assertEqual(after[1:],(0,0,1))
+            self.assertEqual(after[0],3)
+
+    def test_unsettled_claim_prevents_overlap_not_independent_later_work(self):
+        with self.journal() as journal:
+            first=journal.reserve([target()],GUIDE)
+            self.assertIsNotNone(first)
+            self.assertIsNone(journal.reserve([target(B)],GUIDE))
+            self.assertTrue(journal.settle(first,{"provider_attempt":True,"usage":None}))
+            self.assertIsNotNone(journal.reserve([target(B)],GUIDE))
+
     def test_native_cadence_survives_reopen_without_paid_attempt_quota(self):
-        for index in range(self.budget.attempts+3):
+        for index in range(128):
             now=100000+index*self.budget.native_seconds
             with subject.Journal(DB,root=self.root,now=now) as journal:
                 journal.enqueue([A])
@@ -124,7 +150,7 @@ class JournalTests(unittest.TestCase):
             with subject.Journal(DB,root=self.root,now=now) as journal:
                 self.assertFalse(journal.reserve_native(self.budget))
         usage=subject.inspect(DB,root=self.root)["usage"]
-        self.assertEqual(usage["native_rounds"],self.budget.attempts+3)
+        self.assertEqual(usage["native_rounds"],128)
         self.assertEqual(usage["attempts"],0)
 
     def test_idle_probe_backoff_is_durable_bounded_and_not_a_work_fence(self):
@@ -160,7 +186,7 @@ class JournalTests(unittest.TestCase):
         with self.journal() as journal:
             seq=journal.intent(target(),GUIDE,["rust","people"])
         with self.journal() as journal:
-            journal.recover(self.budget)
+            journal.recover()
             self.assertEqual(journal.db.execute("SELECT status FROM intents WHERE seq=?",(seq,)).fetchone()[0],"unknown")
             self.assertFalse(journal.examined(A,FP,GUIDE))
             self.assertTrue(journal.deferred(A,FP,GUIDE))
@@ -327,6 +353,37 @@ class StepTests(unittest.TestCase):
         self.assertEqual(subject.inspect(DB)["usage"]["unknown"],1)
         self.resume();self.assertFalse(self.step());self.assertEqual(self.runtime.calls,1)
 
+    def test_valid_decision_with_unknown_usage_is_applied_once(self):
+        self.runtime.mode="retag"
+        original=self.runtime.steward
+        def unknown_usage(targets,ctx):
+            return {**original(targets,ctx),"usage":None}
+        with patch.object(self.runtime,"steward",unknown_usage):
+            self.assertTrue(self.step())
+        self.assertEqual(len(FakeOwner.writes),1)
+        self.assertEqual(subject.inspect(DB)["actions"][0]["status"],"applied")
+        self.assertEqual(subject.inspect(DB)["usage"]["unknown"],1)
+        self.resume()
+        self.assertFalse(self.step())
+        self.assertEqual((self.runtime.calls,len(FakeOwner.writes)),(1,1))
+
+    def test_interrupted_assessment_does_not_block_independent_target_next_cadence(self):
+        self.runtime.mode="crash"
+        self.assertTrue(self.step())
+        for _ in range(8):
+            self.assertFalse(self.step())
+        self.assertEqual(self.runtime.calls,1)
+        self.now+=LibrarianBudget().native_seconds
+        with subject.Journal(DB) as journal:
+            journal.enqueue([B])
+        self.runtime.mode="retag"
+        self.assertTrue(self.step())
+        self.assertEqual(self.runtime.batches,[[A],[B]])
+        self.assertEqual([row[0]["id"] for row in FakeOwner.writes],[B])
+        self.assertEqual(subject.inspect(DB)["usage"]["unknown"],1)
+        self.assertFalse(self.step())
+        self.assertEqual(self.runtime.calls,2)
+
     def test_foreground_priority_and_failed_session_admission(self):
         self.assertFalse(self.step(allowed=lambda:False));self.assertEqual(self.runtime.calls,0)
         self.assertFalse(self.step(reserve=lambda _:False));self.assertEqual(self.runtime.calls,0)
@@ -372,17 +429,17 @@ class StepTests(unittest.TestCase):
     def test_empty_passes_cannot_use_up_fresh_dirty_work(self):
         self.assertTrue(self.step())
         initial=subject.inspect(DB)["usage"]
-        for _ in range(LibrarianBudget().attempts+2):
+        for _ in range(128):
             self.now+=IDLE_SECONDS
             self.assertFalse(self.step())
         self.assertEqual(self.runtime.calls,1)
-        # A new session reuses the same owner journal, not a reset allowance.
+        # A new session reuses the same owner journal, cadence and history.
         self.now+=LibrarianBudget().native_seconds
         self.resume(B)
         self.assertTrue(self.step())
         self.assertEqual(self.runtime.batches,[[A],[B]])
         usage=subject.inspect(DB)["usage"]
-        self.assertGreater(usage["native_rounds"],LibrarianBudget().attempts)
+        self.assertGreater(usage["native_rounds"],128)
         self.assertEqual((usage["attempts"],usage["input"],usage["output"]),
             (initial["attempts"]+1,initial["input"]+100,initial["output"]+10))
 
@@ -489,23 +546,27 @@ class StepTests(unittest.TestCase):
             self.assertTrue(self.step())
         self.assertEqual(self.runtime.batches[-1],[B])
 
-    def test_owner_exhaustion_and_unknown_fence_inference_not_scan_or_history(self):
+    def test_high_usage_and_unknown_do_not_block_inference_or_erase_history(self):
         for unknown in (0,1):
             with self.subTest(unknown=unknown):
                 with subject.Journal(DB) as journal:
                     epoch=int(self.now//subject.DAY)
                     journal.db.execute("INSERT OR IGNORE INTO usage(epoch) VALUES(?)",(epoch,))
-                    journal.db.execute("UPDATE usage SET attempts=?,input=2345,output=345,unknown=? WHERE epoch=?",
-                        (LibrarianBudget().attempts,unknown,epoch))
+                    journal.db.execute("UPDATE usage SET attempts=?,input=?,output=?,unknown=? WHERE epoch=?",
+                        (10**9,10**12,10**11,unknown,epoch))
                     journal.enqueue([B]);journal.put("next_batch",0)
                     before=tuple(journal.db.execute("SELECT attempts,input,output,unknown FROM usage WHERE epoch=?",(epoch,)).fetchone())
-                self.assertFalse(self.step())
+                self.runtime.mode="retag"
+                FakeOwner.changed=bool(unknown)
+                before_calls=self.runtime.calls
+                before_writes=len(FakeOwner.writes)
+                self.assertTrue(self.step())
                 self.assertIn(B,FakeOwner.reads)
-                self.assertEqual(self.runtime.calls,0)
-                self.assertEqual(FakeOwner.writes,[])
+                self.assertEqual(self.runtime.calls,before_calls+1)
+                self.assertGreater(len(FakeOwner.writes),before_writes)
                 with subject.Journal(DB) as journal:
                     after=tuple(journal.db.execute("SELECT attempts,input,output,unknown FROM usage WHERE epoch=?",(epoch,)).fetchone())
-                    self.assertEqual(after,before)
+                    self.assertEqual(after,(before[0]+1,before[1]+100,before[2]+10,before[3]))
 
     def test_native_io_deadline_does_not_shorten_existing_provider_deadline(self):
         for effort in ("low","medium","high"):

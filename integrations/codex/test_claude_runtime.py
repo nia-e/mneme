@@ -69,6 +69,7 @@ if mode in ("builtin_defaults", "builtin_ignores_settings"):
         send({"type":"system","subtype":"ui_invalidate","event":"ui.render","session_id":session})
 if mode=="unexpected_preinit_ui":
     send({"type":"system","subtype":"ui_invalidate","event":"ui.render","session_id":session})
+if mode=="init_mismatch_missing_usage": init["model"]="claude-opus-4-6"
 send(init)
 if mode=="frames":
     for _ in range(1030): send({"type":"rate_limit_event","session_id":session})
@@ -78,8 +79,8 @@ if mode=="aggregate":
 if mode=="hook": send({"type":"system","subtype":"hook_started","session_id":session})
 content=[{"type":"thinking","thinking":"PRIVATE-REASONING-DO-NOT-RECEIPT","signature":"sig"},
          {"type":"text","text":"the final result is authoritative"}]
-if mode=="tool": content.append({"type":"tool_use","id":"tool1","name":"Read","input":{"path":"/private"}})
-send({"type":"assistant","session_id":session,"message":{"model":"claude-opus-4-6" if mode=="assistant_mismatch" else model,
+if mode in ("tool", "tool_missing_usage"): content.append({"type":"tool_use","id":"tool1","name":"Read","input":{"path":"/private"}})
+send({"type":"assistant","session_id":session,"message":{"model":"claude-opus-4-6" if mode in ("assistant_mismatch", "assistant_mismatch_missing_usage") else model,
     "content":content,"usage":{"input_tokens":3,"output_tokens":1}}})
 answer='{"proposal":null}'
 if mode=="bad_json": answer='{"proposal":null,"proposal":null}'
@@ -88,7 +89,11 @@ if mode=="answer_cap": answer+=' '*6144
 usage={model:{"inputTokens":3,"outputTokens":24,"cacheReadInputTokens":20,"cacheCreationInputTokens":5,"costUSD":0.01}}
 if mode=="model_mismatch": usage={"claude-opus-4-6":next(iter(usage.values()))}
 if mode=="multi_model": usage["claude-opus-4-6"]=dict(usage[model])
-if mode=="missing_usage": usage=None
+if mode in ("missing_usage", "init_mismatch_missing_usage", "assistant_mismatch_missing_usage", "tool_missing_usage"): usage=None
+if mode=="empty_usage": usage={}
+if mode=="malformed_usage": usage="not a mapping"
+if mode=="invalid_count": usage[model]["inputTokens"]=-1
+if mode=="model_mismatch_invalid_usage": usage={"claude-opus-4-6": {"inputTokens": "unknown"}}
 if mode=="missing_cache_write": usage[model].pop("cacheCreationInputTokens")
 result={"type":"result","subtype":"error_during_execution" if mode=="crash" else "success",
         "session_id":"foreign" if mode=="session_mismatch" else session,
@@ -171,6 +176,7 @@ class ClaudeRuntimeTests(unittest.TestCase):
         self.assertIn("OUTPUT_SCHEMA:",rows[1]["prompt"])
         env=rows[1]["safety_env"];self.assertIsNone(env["ANTHROPIC_API_KEY"]);self.assertIsNone(env["CLAUDECODE"])
         self.assertEqual(env["CLAUDE_CODE_MAX_RETRIES"],"0");self.assertEqual(env["CLAUDE_CODE_RETRY_WATCHDOG"],"0")
+        self.assertEqual(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"],str(resolve(self.config).assessment_output_tokens))
         self.assertEqual(env["HOME"],os.environ["HOME"])
         self.assertNotIn("PRIVATE-",json.dumps(result))
         self.assertFalse(Path(rows[0]["cwd"]).exists())
@@ -242,16 +248,49 @@ class ClaudeRuntimeTests(unittest.TestCase):
         with patch.dict(os.environ,{"PATH":str(self.root)+os.pathsep+os.environ.get("PATH","")}):
             result=self.run_mode("unsupported_flags")
         self.assertTrue(result["provider_attempt"])
-        self.assertEqual(result["reason"],"usage_unknown")
+        self.assertEqual(result["reason"],"provider_error")
         self.assertEqual(len(self.rows()),1)
 
-    def test_unknown_usage_halts_without_retry(self):
-        for mode in ("missing_usage","missing_cache_write","crash","duplicate_result","duplicate_frame"):
-            with self.subTest(mode=mode),patch.dict(os.environ,{"FAKE_CLAUDE_MODE":mode}),ClaudeRuntime(self.config,self.root/"scratch") as runtime:
-                result=runtime.assess(observation());self.assertIsNone(result["usage"]);self.assertTrue(result["provider_attempt"])
-                before=len(self.rows());again=runtime.assess(observation())
-                self.assertEqual(again["reason"],"usage_unknown");self.assertFalse(again["provider_attempt"])
-                self.assertEqual(len(self.rows()),before)
+    def test_unknown_usage_is_optional_and_does_not_block_another_call(self):
+        for mode in ("missing_usage", "missing_cache_write", "empty_usage", "malformed_usage", "invalid_count"):
+            with self.subTest(mode=mode), patch.dict(os.environ, {"FAKE_CLAUDE_MODE": mode}), ClaudeRuntime(self.config, self.root / "scratch") as runtime:
+                before = len(self.rows())
+                result = runtime.assess(observation())
+                again = runtime.assess(observation())
+                for receipt in (result, again):
+                    self.assertEqual(receipt["reason"], "abstained")
+                    self.assertIsNone(receipt["usage"])
+                    self.assertTrue(receipt["provider_attempt"])
+                calls = [row for row in self.rows()[before:] if row.get("args", [])[:1] == ["-p"]]
+                self.assertEqual(len(calls), 2)  # One attempt for each explicit call, no retries.
+
+    def test_unknown_usage_does_not_hide_model_or_tool_contract_failure(self):
+        for mode, reason in (("init_mismatch_missing_usage", "model_mismatch"),
+                             ("assistant_mismatch_missing_usage", "model_mismatch"),
+                             ("model_mismatch_invalid_usage", "model_mismatch"),
+                             ("tool_missing_usage", "tool_activity")):
+            with self.subTest(mode=mode):
+                result = self.run_mode(mode)
+                self.assertEqual(result["reason"], reason)
+                self.assertIsNone(result["usage"])
+                self.assertIsNone(result["proposal"])
+
+    def test_crash_or_invalid_stream_does_not_retry_or_poison_independent_work(self):
+        for mode, reason in (("crash", "provider_error"), ("duplicate_result", "invalid_events"),
+                             ("duplicate_frame", "invalid_events")):
+            with self.subTest(mode=mode), ClaudeRuntime(self.config, self.root / "scratch") as runtime:
+                before = len(self.rows())
+                with patch.dict(os.environ, {"FAKE_CLAUDE_MODE": mode}):
+                    failed = runtime.assess(observation())
+                self.assertEqual(failed["reason"], reason)
+                self.assertIsNone(failed["usage"])
+                self.assertTrue(failed["provider_attempt"])
+                self.assertIsNone(runtime.process)
+                self.assertEqual(sum(row.get("args", [])[:1] == ["-p"] for row in self.rows()[before:]), 1)
+                later = runtime.assess(observation())
+                self.assertEqual(later["reason"], "abstained")
+                self.assertTrue(later["provider_attempt"])
+                self.assertEqual(sum(row.get("args", [])[:1] == ["-p"] for row in self.rows()[before:]), 2)
 
     def test_tools_hooks_and_bounds_fail_closed(self):
         for mode,reason in (("tool","tool_activity"),("tools_advertised","tool_activity"),("hook","tool_activity"),
@@ -269,9 +308,17 @@ class ClaudeRuntimeTests(unittest.TestCase):
     def test_timeout_covers_probe_provider_and_exit(self):
         for mode in ("timeout","hang_after_result"):
             with self.subTest(mode=mode):
-                with patch.dict(os.environ,{"FAKE_CLAUDE_MODE":mode}),ClaudeRuntime(self.config,self.root/"scratch") as runtime:
-                    start=time.monotonic();result=runtime.assess(observation(),timeout=0.2)
-                    self.assertLess(time.monotonic()-start,2)
+                with (ClaudeRuntime(self.config,self.root/"scratch") as runtime,
+                      patch.object(host_process,"spawn",wraps=host_process.spawn) as spawn):
+                    with patch.dict(os.environ,{"FAKE_CLAUDE_MODE":mode}):
+                        start=time.monotonic();result=runtime.assess(observation(),timeout=0.2)
+                        self.assertLess(time.monotonic()-start,2)
+                    self.assertEqual(spawn.call_count,1)
+                    self.assertIsNone(runtime.process)
+                    later=runtime.assess(observation())
+                    self.assertEqual(later["reason"],"abstained")
+                    self.assertTrue(later["provider_attempt"])
+                    self.assertEqual(spawn.call_count,2)
                 self.assertEqual(result["reason"],"timeout")
                 self.assertTrue(result["provider_attempt"])
                 if mode=="hang_after_result": self.assertIsNotNone(result["usage"])
@@ -293,7 +340,7 @@ class ClaudeRuntimeTests(unittest.TestCase):
                 frame_bytes=100,answer_bytes=100)
             self.assertLess(time.monotonic()-start,2)
             self.assertEqual(result["reason"],"timeout");self.assertTrue(result["provider_attempt"])
-            self.assertIsNone(result["usage"]);self.assertTrue(runtime._halted)
+            self.assertIsNone(result["usage"]);self.assertFalse(runtime._closed)
             self.assertIsNone(runtime.process);self.assertIsNone(runtime._own_cwd)
 
     def test_each_call_has_fresh_session_and_no_history(self):

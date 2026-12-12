@@ -3,8 +3,9 @@
 The calling test owns cleanup; close() also ends a loop iteration's patches early.
 There are deliberately no discoverable tests or TestCase subclasses here.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -13,6 +14,7 @@ from unittest.mock import patch
 import fixture_source_turn as source
 import recording_contract as contract
 import recording_jobs as jobs
+import capture_source
 
 
 DB_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -73,7 +75,8 @@ class RecordingFixture:
         self.sessions = self.home / "sessions"
         self.sessions.mkdir(parents=True)
         self.service = self.root / "synthetic-service.json"
-        self.service.write_text('{"synthetic":"not opened by any native client"}')
+        self.service.write_text(json.dumps({"mode": "connect", "url": "http://127.0.0.1:18766/",
+            "database_name": "project", "database_path": str(self.root / "synthetic.db")}))
         self.config = {"state_dir": self.root / "state", "service_config": self.service,
                        "project_root": self.root, "memory_scope": "project",
                        "recording_mode": "automatic", "recall_mode": "async",
@@ -96,6 +99,41 @@ class RecordingFixture:
                         return_value={"outcome": "empty", "cards": [], "db_id": DB_ID})
         self.overlap = overlap.start(); self._cleanup.callback(overlap.stop)
         self.reservations, self.accounts, self.writes = [], [], []
+        self._real_claim = jobs._claim_assessment
+        self._real_settle = jobs._settle_assessment
+        self._cleanup.enter_context(patch.object(jobs, "_claim_assessment", side_effect=self.claim))
+        self._cleanup.enter_context(patch.object(jobs, "_settle_assessment", side_effect=self.settle))
+
+    def write_hook_config(self, path=None, **overrides):
+        """Write/load a complete disposable Codex project or misc recipe."""
+        import hooks
+        from tag_config import FIELDS as tag_fields
+        scope = self.config.get("memory_scope", "project")
+        if capture_source.source_host(self.config) != "codex" or scope not in ("project", "misc"):
+            raise ValueError("fixture hook writer supports Codex project and misc recipes")
+        value = {"schema": hooks.CONFIG_SCHEMA_V11 if scope == "misc" else hooks.CONFIG_SCHEMA_V8,
+                 "state_dir": str(Path(self.config["state_dir"]).resolve()),
+                 "service_config": str(Path(self.config["service_config"]).resolve()),
+                 "memory_scope": scope, "memory_mode": "async",
+                 "reader_model": self.config["reader_model"],
+                 "reader_codex": str(self.config.get("reader_codex", "codex")),
+                 "librarian_effort": self.config["librarian_effort"],
+                 "recording_mode": self.config["recording_mode"]}
+        if scope == "misc":
+            value.update(store_target=self.config["store_target"],
+                         excluded_roots=self.config.get("excluded_roots", []))
+        else:
+            value["project_root"] = str(self.config["project_root"])
+        for field in tag_fields | {"reader_auth", "reader_codex_sha256"}:
+            if field in self.config:
+                value[field] = self.config[field]
+        value.update(overrides)
+        path = Path(path) if path is not None else self.root / "synthetic-hook-config.json"
+        path.write_text(json.dumps(value, default=str))
+        self.config = hooks._config(path, cwd=self.config["project_root"],
+                                    workspace_binding=self.config.get("workspace_binding"),
+                                    seed_background=False)
+        return self.config
 
     def close(self):
         self._cleanup.close()
@@ -146,20 +184,91 @@ class RecordingFixture:
         return job
 
     def state(self, session=SESSION):
-        return jobs._load(jobs._path(self.config, session), session)
+        return jobs.inspect_state(self.config, session)
+
+    def state_bytes(self, session=SESSION):
+        return jobs.encoded(self.state(session))
+
+    def state_exists(self, session=SESSION):
+        try:
+            self.state(session)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def execution_path(self, session=SESSION):
+        return capture_source.directory(self.config, "reader") / (
+            hashlib.sha256(session.encode()).hexdigest() + ".accounting.sqlite3")
+
+    def discard_session(self, session=SESSION):
+        """Reset only this disposable fixture's exact synthetic session files."""
+        state_dir = Path(self.config["state_dir"]).resolve()
+        self.checks.assertTrue(state_dir.is_relative_to(self.root.resolve()))
+        database = self.execution_path(session)
+        reader_json = database.with_suffix("").with_suffix(".json")
+        for path in (database, Path(str(database) + "-journal"), Path(str(database) + "-wal"),
+                     Path(str(database) + "-shm"), reader_json, jobs._path(self.config, session),
+                     jobs._cancel_path(self.config, session)):
+            path.unlink(missing_ok=True)
+        prefix = hashlib.sha256(session.encode()).hexdigest() + "-"
+        if jobs._directory(self.config).is_dir():
+            for path in jobs._directory(self.config).glob(prefix + "*.cancel"):
+                path.unlink()
+
+    def write_state(self, value, session=SESSION):
+        from background_state import Snapshot, transaction
+        with transaction(self.config, session, create=True) as store:
+            data = store.load_recording(default=jobs._new(session, config=self.config), include_unsettled=True)
+            prior = {job["key"]: job for job in data["jobs"]}
+            replacements = []
+            for job in value["jobs"]:
+                replacement = Snapshot(job)
+                previous = prior.get(job.get("key"))
+                if previous is not None:
+                    replacement._loaded_fields = frozenset(previous)
+                replacements.append(replacement)
+            data.clear()
+            data.update(value)
+            data["jobs"] = replacements
+            jobs._persist(store, data)
 
     def mutate(self, mutation, session=SESSION):
-        ok, _ = jobs._transaction(self.config, session, lambda data: (mutation(data), True))
-        self.checks.assertTrue(ok)
+        from background_state import transaction
+        with transaction(self.config, session) as store:
+            data = store.load_recording(include_unsettled=True)
+            self.checks.assertIsNotNone(data)
+            mutation(data)
+            jobs._persist(store, data)
 
-    def reserve(self, key):
-        self.checks.assertEqual(self.state()["jobs"][0]["phase"], "assessing")
-        self.reservations.append(key)
-        return True
+    def claim(self, config, session, key, fields):
+        result = self._real_claim(config, session, key, fields)
+        if result:
+            self.checks.assertEqual(self.state(session)["jobs"][0]["phase"], "assessing")
+            self.reservations.append(key)
+        return result
 
-    def account(self, key, result):
+    def settle(self, config, session, key, result):
         self.accounts.append((key, result))
-        return True
+        return self._real_settle(config, session, key, result)
+
+    @contextmanager
+    def assessment_hooks(self, *, after_claim=None, before_settle=None):
+        """Inject a boundary failure around real durable claim/settlement work."""
+        def claimed(config, session, key, fields):
+            granted = self.claim(config, session, key, fields)
+            if granted and after_claim is not None:
+                after_claim(key)
+            return granted
+
+        def settled(config, session, key, result):
+            if before_settle is not None and before_settle(key, result) is False:
+                self.accounts.append((key, result))
+                return False
+            return self.settle(config, session, key, result)
+
+        with patch.object(jobs, "_claim_assessment", side_effect=claimed), \
+                patch.object(jobs, "_settle_assessment", side_effect=settled):
+            yield
 
     def native_write(self, config, job, timeout):
         self.checks.assertEqual(self.state()["jobs"][0]["phase"], "write_intent")
@@ -167,11 +276,9 @@ class RecordingFixture:
         return {"db": "project", "db_id": DB_ID, "id": OTHER_DB,
                 "readback_status": "verified", "replayed": False}
 
-    def step(self, runtime=None, **callbacks):
+    def step(self, runtime=None, *, native_write=None, native_maintenance=None):
         runtime = runtime or FakeRuntime(self)
         worked = jobs.step(self.config, SESSION, runtime,
-                           callbacks.get("reserve", self.reserve),
-                           callbacks.get("account", self.account),
-                           native_write=callbacks.get("native_write", self.native_write),
-                           native_maintenance=callbacks.get("native_maintenance"))
+                           native_write=native_write or self.native_write,
+                           native_maintenance=native_maintenance)
         return worked, runtime

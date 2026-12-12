@@ -99,7 +99,7 @@ class RegistryRecordingTests(unittest.TestCase, RecordingFixture):
         return {"db": job["db_alias"], "db_id": job["db_id"], "id": NODE,
                 "readback_status": "verified", "replayed": False}
 
-    def test_three_destinations_one_assessment_remote_owner_and_shared_budget(self):
+    def test_three_destinations_one_assessment_and_remote_owner(self):
         self.closed()
         runtime = Runtime(self)
         self.step(runtime)
@@ -260,18 +260,24 @@ class RegistryRecordingTests(unittest.TestCase, RecordingFixture):
         self.assertEqual(self.state()["jobs"][0]["db_id"], COMPANY)
         self.assertEqual(len(self.reservations), 1)
 
-    def test_changed_service_after_admission_defers_before_inference(self):
+    def test_changed_transport_with_fresh_proof_preserves_bound_owner_job(self):
         self.closed()
+        retained = self.state()["jobs"][0]["job_contract"]
         service = Path(self.entries[1]["service_config"])
         data = json.loads(service.read_text())
         data["url"] = "ssh://memory@replacement.test"
         service.write_text(json.dumps(data))
+        # Direct callers pass checked selections. Production file-backed
+        # callers obtain this same fresh proof through the complete loader.
+        self.refresh()
         runtime = Runtime(self)
         self.step(runtime)
-        self.assertEqual(runtime.calls, [])
-        self.assertEqual(self.reservations, [])
-        self.assertEqual(self.writes, [])
-        self.assertEqual(self.state()["receipts"][-1]["reason"], "config_changed")
+        self.assertEqual(len(runtime.calls), 1)
+        self.assertEqual(len(self.reservations), 1)
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.writes[0][1]["db_id"], COMPANY)
+        self.assertEqual(self.state()["receipts"][-1]["outcome"], "verified")
+        self.assertEqual(retained["session"], self.writes[0][1]["job_contract"]["session"])
 
     def test_injected_project_pins_first_native_id_and_preserves_serialized_selection(self):
         from store_registry import project_store

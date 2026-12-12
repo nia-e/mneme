@@ -1,0 +1,31 @@
+{
+  "sha256": {
+    "assessment.py": "6f21323967209e837654465189fb938e310bb21d6fdf15ca375635ecf342554d",
+    "capture_source.py": "5c3739a3c44f11a37ac96ccc04f83f254232e97d88ca5dd95ee9e7c833f505c4",
+    "claude_observer.py": "b5fe7d9f5bdebd0d738efd2bc5d24dc80fc2570f3d2ddc65b7c83f2ebc4be00b",
+    "fixture_source_turn.py": "16177b9b525ce81f9aee2951de83a61fb49ac7baa3bdaedd525640f3a7a92644",
+    "hook_recall.py": "79315884dfc5c077b760f9e8dd73b45e0c838b8ec802282e45f7f09237caea5a",
+    "host_files.py": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84",
+    "host_platform.py": "fbb79c270aab6faf02583fb90404d0228b41fa60823fd97462934551673a8328",
+    "host_process.py": "02f529aa3c676f625b0a8d75158426a595994ea22707dc60ae3d861fc90c2688",
+    "librarian_policy.py": "bc83e0b21a9b27ba086d465020a8e235358d051044305b0a4088d357750b4fab",
+    "mcp_client.py": "97002564b27be38358d6efaf1988e2a15f68393044140770c088cb747d7d901a",
+    "misc_binding.py": "65d9d309f5a82b427de17e613926cad3a2f1117c18f1b98d847c8721332a041e",
+    "packet_accounting.py": "93bb7632d9a1312ac39548dd4bf7e3d7c9f461cf2cefbf496fd2a343d9022127",
+    "profile.py": "4e0b7c31454f764c43e495d8a633b9fd791de086d3b7148adf47bb4b3e84b2d4",
+    "reader_contract.py": "4c19c6ce3a95a42635429e8bdec990add0bc7ae1748981e6c14834f2ae50d154",
+    "reader_worker.py": "12988e801b2280f8cdcd7477ff76504b7c2f3460665015e999c5f511e154084f",
+    "recording_contract.py": "1bc2d0314583ebfc684008042801fe3078b545fd23923a2d1ee8e8a2300c48cd",
+    "recording_jobs.py": "61ace3b5da8de329da266c0e6aa16de68af9887c49c3ff54cf1af79a6f92eb5f",
+    "registry_runtime.py": "6ce1e8e0157a3a60cef7ce6f7e3ee16ce7f2f8f0429b28af75bb9abf11f9deba",
+    "rollout_primitives.py": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319",
+    "service.py": "0a9f33f8e568a27546f7ac7bcd417d44dcc961d8d9604d02bbbf6a2602eb83af",
+    "session_activity.py": "bbc08dbf372ef0c55f5e1d971e81f72c4d6a30b1c30540b57e2aebde8e6bae0a",
+    "store_registry.py": "3fe5dcc199a1886d1873e067df21f29ce3e7d7e2e2bec0873f6823d52e991ffb",
+    "tag_config.py": "a9369bea726cd4d0d4da3d0009c3a207f7ab641796c223780f965720794581a3",
+    "target_policy.py": "8352a7c5bd5190f83d54688f2812a99369ffe412ade3398a51e11ba2f8eb0b50",
+    "touchstone_contract.py": "6a8deda77ea29cd38a3e6c02973c6acaf3961ea0c612cb1ac1aa6f2987ad3a85",
+    "turn_observer.py": "cf864575a8f2c7d5deb623fde2bebddb836215d676764cd451668c940b07131a"
+  },
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78"
+}

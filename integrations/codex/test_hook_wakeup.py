@@ -27,7 +27,10 @@ class HookWakeupTests(unittest.TestCase):
             recording_mode='automatic', _background_maintenance=False)
         self.event = dict(hook_event_name='UserPromptSubmit', session_id='session',
             turn_id='turn', cwd=str(self.root), prompt='Fix the background memory worker')
-        self.selected = SimpleNamespace(cwd=str(self.root), digest='selection')
+        # Selection acquisition is outside this lifecycle-ordering fixture, but
+        # its persisted execution proof must retain the real digest shape.
+        self.selected = SimpleNamespace(cwd=str(self.root),
+            digest=hashlib.sha256(b'checked synthetic native selection').hexdigest())
         self.worker, self.recorder = Mock(), Mock()
         self.worker.notice.return_value = {'outcome': 'queued'}
         self.worker.background.return_value = {'outcome': 'running'}
@@ -73,6 +76,21 @@ class HookWakeupTests(unittest.TestCase):
                     reader_background=background), {})
                 self.assertLess(time.monotonic() - start, .9)
         self.assertEqual(before, hooks._state_path(self.config['state_dir'], 'session').read_bytes())
+        self.worker.notice.assert_not_called()
+        self.worker.background.assert_not_called()
+        self.recorder.notice.assert_not_called()
+
+    def test_malformed_retained_proof_is_not_rebound_or_dispatched(self):
+        path = hooks._state_path(self.config['state_dir'], 'session')
+        retained = json.loads(path.read_bytes())
+        retained['registry_binding']['selection'] = 'not-a-selection-digest'
+        hooks._atomic_write(path, retained)
+        before = path.read_bytes()
+        with self.assertRaises(registry_runtime.SessionAdmissionError) as refused:
+            registry_runtime.admit_session(self.config, self.event)
+        self.assertEqual(refused.exception.reason, 'state')
+        hooks.handle_event(self.event, self.config)
+        self.assertEqual(path.read_bytes(), before)
         self.worker.notice.assert_not_called()
         self.worker.background.assert_not_called()
         self.recorder.notice.assert_not_called()

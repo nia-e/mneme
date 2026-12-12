@@ -1,0 +1,45 @@
+{
+  "accounting_schema": "mneme.packet-accounting.v1",
+  "aggregate_usage": {
+    "attempts": 2,
+    "cached_input_tokens": null,
+    "input_tokens": 320000,
+    "output_tokens": 25000,
+    "reasoning_output_tokens": null,
+    "unknown_usage": false
+  },
+  "calls": [
+    [
+      "recording:1b56a62bbccb2653b0317a901817573ff9632172d218b3f4cae6523c9fa341fb",
+      "reserved"
+    ],
+    [
+      "recording:920eb1909e4f5d43d8885dea43a451ac0da383022ec541ae6776da86f7a8a786",
+      "settled"
+    ]
+  ],
+  "case": "reserved",
+  "completed_turns": [
+    "completed"
+  ],
+  "environmental_substitutions": [
+    "virtual source paths and device/inode before lifecycle admission",
+    "fixed clock, boot witness and random tokens",
+    "synthetic service bytes",
+    "actual prior observers over synthetic transcripts",
+    "fake assessment and native SAVE receipts",
+    "activity sink disabled; no owner, provider, enrolled config or user transcript"
+  ],
+  "genuine_predecessor_import": false,
+  "host": "codex",
+  "job_phases": {
+    "assessing": "assessing",
+    "runnable": "observing"
+  },
+  "json_mirror_differs": false,
+  "reader_schema": "mneme.codex-reader.state.v3",
+  "recording_schema": "mneme.codex-recording.state.v1",
+  "session": "background-fixture-codex-reserved",
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "sqlite_version": "3.53.4"
+}

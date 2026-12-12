@@ -34,8 +34,8 @@ def seed_accounting(data, mutate):
     Legacy tests describe a near-limit/paid state by mutating the familiar view;
     materialize that fixture in the canonical DB, not a writable JSON mirror.
     """
-    ledger = data["_accounting"]
-    fields = reader.packet_accounting.FIELDS
+    ledger = data["_store"]
+    fields = reader.background_state.FIELDS
     before = {key: data.get(key) for key in (*fields, "reservation")}
     mutate(data)
     changes = {key: data.get(key) for key in fields if data.get(key) != before[key]}
@@ -52,7 +52,7 @@ def seed_accounting(data, mutate):
         ledger._save_totals(aggregate, routing)
         usage = ledger.usage(packet)
         usage.update(changes)
-        ledger.db.execute("UPDATE packets SET usage=? WHERE id=?", (json.dumps(usage), packet))
+        ledger.db.execute("UPDATE events SET usage=? WHERE id=?", (json.dumps(usage), packet))
     if reservation_changed:
         ledger.db.execute("DELETE FROM calls WHERE status='reserved'")
         payload = data.get("reservation")
@@ -60,9 +60,21 @@ def seed_accounting(data, mutate):
             call_id = ("recording:" + payload["recording"] if "recording" in payload
                        else "fixture:" + secrets.token_hex(16))
             stage = "routing" if "routing" in payload else "recording" if "recording" in payload else "selector"
-            ledger.db.execute("INSERT INTO calls VALUES (?,?,?,?, 'reserved',NULL)",
-                              (call_id, packet, stage, json.dumps(payload)))
+            ledger.db.execute("INSERT INTO calls(id,event,stage,payload_version,payload,status) VALUES (?,?,?,?,?,'reserved')",
+                              (call_id, packet, stage, 1, json.dumps(payload)))
     ledger.dirty = True
+
+
+def reserve_recording(config, session, key, packet=None):
+    """Exercise the shared claim protocol without retaining the removed callback API."""
+    def reserve(data):
+        store = data["_store"]
+        event = (store.bind("turn_end", packet["turn"], packet["request"], publish_end=False)[0]
+                 if packet is not None else store.latest_end())
+        claimed = store.reserve(event, "recording:" + key, {"recording": key}, stage="recording")
+        return claimed, claimed
+    ok, claimed = reader._state(config, session, reserve, create=False)
+    return bool(ok and claimed)
 
 
 class FakeRuntime:
@@ -88,25 +100,39 @@ class ReaderStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.config = {"state_dir": self.root / "state", "service_config": self.root / "service.json",
                        "project_root": self.root, "reader_model": "gpt-6.1-sol", "librarian_effort": "medium"}
-        self.config["service_config"].write_text("{}")
+        self.config["service_config"].write_text(json.dumps({"mode": "connect",
+            "url": "http://127.0.0.1:18766/", "database_name": "project",
+            "database_path": str(self.root / ".mneme" / "codex-memory.db")}))
         FakeRuntime.instances.clear()
         FakeRuntime.result = {"selected_ids": [CARD_A["id"]], "reason": "selected",
                               "usage": {"input_tokens": 10, "output_tokens": 2},
                               "elapsed_ms": 4, "provider_attempt": True}
 
-    def test_stewardship_preserves_selector_room_and_pending_priority(self):
-        reader.notice(self.config,self.event(),True)
-        self.assertFalse(reader._stewardship_reserve(self.config,"s1","stewardship:first"))
+    def load_config(self, **changes):
+        from hooks import _config
+        value = {key: str(self.config[key]) for key in ('project_root', 'state_dir', 'service_config')}
+        value.update(schema='mneme.codex-hooks.config.v8', memory_mode='async',
+                     recording_mode=self.config.get('recording_mode', 'off'),
+                     reader_model=self.config['reader_model'], librarian_effort=self.config['librarian_effort'],
+                     reader_codex='codex')
+        value.update(changes)
+        path = self.root / 'hook.json'
+        path.write_text(json.dumps(value))
+        return _config(path)
+
+    def test_stewardship_preserves_pending_priority_not_spend_quotas(self):
+        reader.notice(self.config, self.event(), True)
+        self.assertFalse(reader._stewardship_reserve(self.config, "s1", "stewardship:first"))
         reader.close_turn(self.config, "s1", "t1")
-        self.assertTrue(reader._stewardship_reserve(self.config,"s1","stewardship:second"))
-        self.assertTrue(reader._recording_account(self.config,"s1","stewardship:second",
-            {"provider_attempt":True,"usage":{"input_tokens":50,"output_tokens":5}}))
-        budget=reader.resolve(self.config)
-        self.set_state(lambda data: data.update(attempts=budget.attempts-1))
-        self.assertFalse(reader._stewardship_reserve(self.config,"s1","stewardship:third"))
+        self.assertTrue(reader._stewardship_reserve(self.config, "s1", "stewardship:second"))
+        self.assertTrue(reader._recording_account(self.config, "s1", "stewardship:second",
+            {"provider_attempt": True, "usage": None}))
+        self.set_state(lambda data: data.update(attempts=10**9, input_tokens=10**12, output_tokens=10**12))
+        self.assertTrue(reader._stewardship_reserve(self.config, "s1", "stewardship:third"))
+        self.assertTrue(self.state()["unknown_usage"])
 
     def test_stewardship_snapshot_is_fenced_by_reset_and_trivial_prompt(self):
         reader.notice(self.config,self.event(),True)
@@ -168,17 +194,16 @@ class ReaderStateTests(unittest.TestCase):
         self.assertEqual(len(self.state()["emitted"]), 2)
 
     def state(self):
-        path, _ = reader._paths(self.config, "s1")
-        return json.loads(path.read_text())
+        data = reader.background_state.read_reader(self.config, "s1")
+        self.assertIsNotNone(data)
+        return data
 
     def set_state(self, mutate, config=None):
         ok, _ = reader._state(config or self.config, "s1", lambda data: (seed_accounting(data, mutate), True))
         self.assertTrue(ok)
 
-    def test_v7_rebound_discards_optional_views_but_preserves_paid_identity_and_usage(self):
-        hook = self.root / "hook.json"
-        hook.write_text(json.dumps({"schema": "mneme.codex-hooks.config.v6"}))
-        old = {**self.config, "_config_path": hook}
+    def test_semantic_rebind_discards_optional_views_but_preserves_source_and_call_identity(self):
+        old = {**self.config}
         reader.notice(old, self.event(), True)
         pending = self.state()["pending"]
         self.set_state(lambda data: data.update(
@@ -187,41 +212,195 @@ class ReaderStateTests(unittest.TestCase):
             attempts=3, input_tokens=11, output_tokens=2, cached_input_tokens=5,
             reasoning_output_tokens=1), config=old)
         before = self.state()
-        hook.write_text(json.dumps({"schema": "mneme.codex-hooks.config.v8"}))
+        service = json.loads(self.config['service_config'].read_text())
+        service['database_path'] += '.replacement-owner'
+        self.config['service_config'].write_text(json.dumps(service))
         current = {**old}
         current.pop("_reader_config_pin", None)
         ok, _ = reader._state(current, "s1", lambda _data: (None, False))
         self.assertTrue(ok)
         after = self.state()
-        for key in ("schema", "reservation", "inflight", "attempts", "input_tokens", "output_tokens",
+        for key in ("reservation", "inflight", "attempts", "input_tokens", "output_tokens",
                     "cached_input_tokens", "reasoning_output_tokens", "unknown_usage"):
             self.assertEqual(after[key], before[key], key)
         self.assertIsNone(after["ready"])
-        self.assertIsNone(after["active"])
-        self.assertIsNone(after["pending"])
+        self.assertEqual(after["active"], before["active"])
+        self.assertEqual(after["pending"], before["pending"])
         self.assertEqual((after["prior"], after["emitted"]), ("", []))
         self.assertNotEqual(after["generation"], before["generation"])
         self.assertGreater(after["context_generation"], before["context_generation"])
         # The old object's captured pin cannot publish or reserve fresh work.
         self.assertFalse(reader._state(old, "s1", lambda data: (data.update(ready=before["ready"]), True))[0])
-        self.assertFalse(reader._recording_reserve(old, "s1", "obsolete-fresh-call"))
+        self.assertFalse(reserve_recording(old, "s1", "obsolete-fresh-call"))
         self.assertEqual(self.state(), after)
+
+    def test_config_formatting_and_executable_editions_preserve_session_control(self):
+        from hooks import _config
+        command = self.root / 'codex'
+        command.write_text('first edition')
+        self.config = self.load_config(reader_codex=str(command))
+        reader.notice(self.config, self.event(), True)
+        self.set_state(lambda data: data.update(ready={**data['pending'], 'cards': [CARD_A],
+            'fence': data['fence']}, future_optional={'edition': 'kept'}, attempts=123))
+        before = self.state()
+        hook = self.config['_config_path']
+        hook.write_text(json.dumps(json.loads(hook.read_text()), indent=3, sort_keys=True) + '\n')
+        service = self.config['service_config']
+        service.write_text(json.dumps(json.loads(service.read_text()), indent=4) + '\n')
+        command.write_text('replacement executable edition')
+        current = _config(hook)
+        self.assertEqual(current['_reader_config_pin'], self.config['_reader_config_pin'])
+        self.assertEqual(reader._state(current, 's1', lambda data: (None, False)), (True, None))
+        self.assertEqual(self.state(), before)
+        self.assertEqual(reader.consume(current, self.event())['cards'], [CARD_A])
+
+    def test_missing_optional_diagnostics_are_defaulted_without_losing_future_fields(self):
+        reader.notice(self.config, self.event(), True)
+        with reader.background_state.transaction(self.config, 's1') as store:
+            data = store.load_reader()
+            for field in ('counts', 'touched', 'runtime_settings'):
+                data.pop(field, None)
+            data['future_optional'] = {'revision': 7, 'contents': ['not ours to delete']}
+            store.save_reader(data)
+        self.assertTrue(reader._state(self.config, 's1', lambda data: (None, False))[0])
+        data = self.state()
+        self.assertEqual(data['pending']['turn'], 't1')
+        self.assertEqual(data['future_optional'], {'revision': 7, 'contents': ['not ours to delete']})
+        self.assertEqual(set(data['counts']), {'selected', 'ready', 'emitted', 'dropped', 'failed', 'abstained', 'capacity'})
+        self.assertEqual(data['counts']['selected'], 0)
+        self.assertEqual(data['attempts'], 0)
+
+    def test_runtime_settings_rotate_context_not_semantic_identity_or_pending_history(self):
+        self.config = self.load_config()
+        reader.notice(self.config, self.event(), True)
+        self.set_state(lambda data: data.update(reservation=data['pending'], inflight=data['pending'],
+            ready={**data['pending'], 'cards': [CARD_A], 'fence': data['fence'],
+                   'activity_origin': reader._activity_origin(data, data['pending']), 'selection_digest': None},
+            emitted=[[CARD_B['id'], CARD_B['fingerprint']]], attempts=500, unknown_usage=True))
+        before = self.state()
+        current = self.load_config(librarian_effort='high')
+        self.assertEqual(current['_reader_config_pin'], self.config['_reader_config_pin'])
+        self.assertIsNone(reader._config_current(self.config))
+        self.assertTrue(reader._state(current, 's1', lambda data: (None, False))[0])
+        after = self.state()
+        self.assertNotEqual(after['generation'], before['generation'])
+        self.assertEqual(after['context_generation'], before['context_generation'] + 1)
+        self.assertNotEqual(after['runtime_settings'], before['runtime_settings'])
+        for key in ('active', 'pending', 'inflight', 'reservation', 'ready', 'prior', 'emitted',
+                    'attempts', 'unknown_usage', 'config_pin', 'fence', 'epoch'):
+            self.assertEqual(after[key], before[key], key)
+
+    def test_runtime_refresh_cannot_acquire_sibling_capture_or_maintenance_grants(self):
+        for changes in ({'recording_mode': 'automatic'},
+                        {'recording_mode': 'automatic', 'tag_stewardship': True}):
+            with self.subTest(changes=changes):
+                old = self.load_config(recording_mode='off')
+                current = self.load_config(librarian_effort='high', **changes)
+                self.assertEqual(current['_reader_config_pin'], old['_reader_config_pin'])
+                self.assertIsNone(reader._refresh_runtime_config(old))
+
+    def test_maintenance_policy_revocation_blocks_effects_without_blocking_recall(self):
+        for changes in ({'tag_stewardship': False}, {'core_cleanup': False},
+                        {'tag_guide_id': CARD_A['id']}, {'recording_mode': 'off'}):
+            with self.subTest(changes=changes):
+                self.config = self.load_config(recording_mode='automatic', tag_stewardship=True)
+                self.config['state_dir'] = self.root / ('maintenance-' + next(iter(changes)))
+                self.config = self.load_config(recording_mode='automatic', tag_stewardship=True)
+                reader.notice(self.config, self.event(), False)
+                reader.close_turn(self.config, 's1', 't1')
+                expected = reader._stewardship_snapshot(self.config, 's1')
+                self.assertIsNotNone(expected)
+                hook = self.config['_config_path']
+                value = json.loads(hook.read_text())
+                value.update(changes)
+                hook.write_text(json.dumps(value))
+                self.assertIsNotNone(reader._config_current(self.config))
+                self.assertFalse(reader._stewardship_idle(self.config, 's1', expected))
+                self.assertFalse(reader._stewardship_reserve(self.config, 's1', 'revoked', expected))
+                self.assertEqual(self.state()['attempts'], 0)
+
+    def test_retained_ready_activity_keeps_producer_origin_after_settings_rotation(self):
+        self.config = self.load_config()
+        reader.notice(self.config, self.event(), True)
+        before = self.state()
+        self.set_state(lambda data: data.update(ready={**data['pending'], 'cards': [CARD_A],
+                                                   'fence': data['fence']}))
+        current = self.load_config(librarian_effort='high')
+        with patch.object(reader, '_activity_emit') as emitted:
+            result = reader.consume(current, self.event())
+        self.assertEqual(result['cards'], [CARD_A])
+        origin = emitted.call_args.args[4]['origin']
+        self.assertEqual(origin, reader._activity_origin(before, before['pending']))
+        self.assertNotEqual(origin['generation'], self.state()['generation'])
+
+    def test_future_optional_control_above_old_cap_does_not_block_late_settlement(self):
+        reader.notice(self.config, self.event(), True)
+        self.set_state(lambda data: data.update(reservation={'recording': 'future-payload'}, attempts=1))
+        extra = {'unrecognized_edition_data': 'x' * 20_000}
+        with reader.background_state.transaction(self.config, 's1') as store:
+            data = store.load_reader()
+            data['future_optional'] = extra
+            store.save_reader(data)
+        self.assertTrue(reader._recording_account(self.config, 's1', 'future-payload',
+            {'provider_attempt': True, 'usage': {'input_tokens': 5, 'output_tokens': 2}}))
+        self.assertTrue(reader._state(self.config, 's1', lambda data: (data.update(epoch=data['epoch'] + 1), True))[0])
+        after = self.state()
+        self.assertEqual(after['future_optional'], extra)
+        self.assertEqual(after['epoch'], 2)
+        self.assertEqual((after['attempts'], after['input_tokens'], after['output_tokens']), (1, 5, 2))
+        self.assertIsNone(after['reservation'])
+
+    def test_settings_reload_hands_off_pending_once_to_fresh_runtime(self):
+        self.config = self.load_config()
+        old = self.config
+        reader.notice(old, self.event(), True)
+        self.set_state(lambda data: data.update(worker_pid=os.getpid()))
+        owner = self
+        calls, constructed, handoffs = [], [], []
+        class ReloadingRuntime(FakeRuntime):
+            def __init__(self, config, scratch):
+                super().__init__(config, scratch)
+                self.effort = config['librarian_effort']
+                constructed.append(self.effort)
+            def select(self, dialogue, cards):
+                calls.append(self.effort)
+                if len(calls) == 1:
+                    current = owner.load_config(librarian_effort='high')
+                    owner.assertEqual(current['_reader_config_pin'], old['_reader_config_pin'])
+                    owner.assertEqual(reader.notice(current, owner.event('t2', 'Next task'), True)['outcome'], 'queued')
+                return super().select(dialogue, cards)
+        def handoff(config, event, **kwargs):
+            handoffs.append((config['librarian_effort'], kwargs))
+            owner.assertTrue(FakeRuntime.instances[0].closed)
+            reader.serve(config, 's1', runtime_factory=ReloadingRuntime, idle_seconds=.05)
+            return {'outcome': 'launched'}
+        with patch('hook_recall.collect_reader', return_value={'outcome': 'ok', 'cards': [CARD_A]}), \
+             patch.object(reader, 'background', side_effect=handoff):
+            reader.serve(old, 's1', runtime_factory=ReloadingRuntime, idle_seconds=.2)
+        self.assertEqual(calls, ['medium', 'high'])
+        self.assertEqual(constructed, ['medium', 'high'])
+        self.assertEqual(handoffs, [('high', {'pending_only': True})])
+        state = self.state()
+        self.assertEqual((state['attempts'], state['input_tokens']), (2, 20))
+        self.assertIsNone(state['pending'])
+        self.assertIsNone(state['reservation'])
+        self.assertIsNone(state['worker_pid'])
 
     def test_stale_config_paid_result_settles_then_new_policy_resumes(self):
         for known in (True,False):
             with self.subTest(known=known):
-                # Real shared digest includes exact hook bytes; config objects capture once.
-                hook = self.root / "hook.json"
-                hook.write_text(json.dumps({"schema": "mneme.codex-hooks.config.v6"}))
-                config_a = {**self.config,"_config_path":hook, "schema": "mneme.codex-hooks.config.v6"}
+                # A changed unpinned owner is semantic, unlike config whitespace.
+                config_a = {**self.config}
                 config_a.pop("_reader_config_pin",None)
                 reader.notice(config_a,self.event("a"),True)
                 holder = {}
                 owner = self
                 class OldRuntime(FakeRuntime):
                     def select(self,dialogue,cards):
-                        hook.write_text(json.dumps({"schema": "mneme.codex-hooks.config.v8"}))
-                        config_b = {**config_a,"librarian_effort":"high", "schema": "mneme.codex-hooks.config.v8"}
+                        service = json.loads(config_a['service_config'].read_text())
+                        service['database_path'] += '.replacement-owner'
+                        config_a['service_config'].write_text(json.dumps(service))
+                        config_b = {**config_a, "librarian_effort": "high"}
                         config_b.pop("_reader_config_pin",None)
                         holder["b"] = config_b
                         owner.assertEqual(reader.notice(config_b,owner.event("b"),True)["outcome"],"queued")
@@ -237,7 +416,7 @@ class ReaderStateTests(unittest.TestCase):
                 owner.assertIsNone(state["ready"])
                 owner.assertEqual(state["active"]["turn"],"b")
                 owner.assertEqual(state["pending"]["turn"],"b")
-                owner.assertFalse(reader._recording_reserve(config_a,"s1","old-new-call"))
+                owner.assertFalse(reserve_recording(config_a,"s1","old-new-call"))
                 with patch("hook_recall.collect_reader",return_value={"outcome":"ok","cards":[CARD_A]}) as native:
                     reader.serve(config_b,"s1",runtime_factory=FakeRuntime,idle_seconds=.05)
                 state = owner.state()
@@ -250,8 +429,7 @@ class ReaderStateTests(unittest.TestCase):
                     owner.assertTrue(state["unknown_usage"])
                     owner.assertEqual((state["attempts"], state["input_tokens"], state["output_tokens"]), (2,10,2))
                 # Independent session ledger for the second subcase.
-                for path in reader._directory(self.config).glob("*"):
-                    if path.is_file(): path.unlink()
+                self.config['state_dir'] = self.root / 'unknown-receipt-state'
 
     def test_notice_replay_and_trivial_invalidation(self):
         event = self.event()
@@ -410,7 +588,8 @@ class ReaderStateTests(unittest.TestCase):
     def test_ready_capacity_drops_learning_before_recall_and_recall_before_accounting(self):
         from test_routing_memory import binding
         reader.notice(self.config, self.event(), True)
-        base = self.state()
+        base = {key: value for key, value in self.state().items()
+                if key not in reader.background_state.DERIVED_READER_FIELDS}
         ready = {**base['pending'], 'cards': [{**CARD_A, 'routing_binding': binding()}],
                  'db_id': PROJECT_DB, 'fence': base['fence']}
         trial = {**base, 'ready': ready}
@@ -430,18 +609,27 @@ class ReaderStateTests(unittest.TestCase):
                     self.assertIsNone(state['ready'])
                     self.assertEqual(state['counts']['dropped'], 1)
 
-    def test_unknown_usage_blocks_only_original_packet(self):
+    def test_unknown_usage_does_not_hide_valid_selection_or_poison_new_work(self):
         reader.notice(self.config, self.event(), True)
         FakeRuntime.result = {"selected_ids": [CARD_A["id"]], "reason": "selected",
                               "usage": None, "provider_attempt": True, "elapsed_ms": 1}
-        with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}):
-            reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=0.15)
-        self.assertEqual(reader.consume(self.config, self.event())["cards"], [])
-        self.assertTrue(self.state()["unknown_usage"])
-        self.assertEqual(reader.notice(self.config, self.event("t2"), True)["outcome"], "queued")
+        with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}), \
+             PublicationHandoff(reader, "s1") as handoff:
+            worker = threading.Thread(target=lambda: reader.serve(
+                self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.2))
+            worker.start()
+            try:
+                handoff.wait()
+                self.assertEqual(reader.consume(self.config, self.event())["cards"], [CARD_A])
+                self.assertTrue(self.state()["unknown_usage"])
+            finally:
+                reader.end_session(self.config, "s1")
+                handoff.finish()
+                worker.join(2)
+        self.assertFalse(worker.is_alive())
         reader.reset(self.config, "s1")
         self.assertEqual(reader.notice(self.config, self.event(), True)["outcome"], "replay")
-        self.assertEqual(reader.notice(self.config, self.event("t3"), True)["outcome"], "queued")
+        self.assertEqual(reader.notice(self.config, self.event("t2"), True)["outcome"], "queued")
 
     def test_stale_completion_discarded(self):
         from hook_recall import _unknown_discovery
@@ -829,20 +1017,20 @@ class ReaderStateTests(unittest.TestCase):
     def test_recording_uses_shared_reservation_and_settles_only_once(self):
         reader.notice(self.config, self.event(), False)
         reader.close_turn(self.config, "s1", "t1")
-        self.assertTrue(reader._recording_reserve(self.config, "s1", "job"))
-        self.assertFalse(reader._recording_reserve(self.config, "s1", "second"))
+        self.assertTrue(reserve_recording(self.config, "s1", "job"))
+        self.assertFalse(reserve_recording(self.config, "s1", "second"))
         result = {"provider_attempt": True, "usage": {"input_tokens": 9, "output_tokens": 3,
                   "cached_input_tokens": 7, "reasoning_output_tokens": 2}}
         self.assertTrue(reader._recording_account(self.config, "s1", "job", result))
         self.assertTrue(reader._recording_account(self.config, "s1", "job", result))  # Durable duplicate receipt.
         self.assertEqual((self.state()["attempts"], self.state()["input_tokens"], self.state()["output_tokens"]), (1, 9, 3))
         self.assertEqual((self.state()["cached_input_tokens"], self.state()["reasoning_output_tokens"]), (7, 2))
-        self.assertTrue(reader._recording_reserve(self.config, "s1", "unknown"))
+        self.assertTrue(reserve_recording(self.config, "s1", "unknown"))
         reader._recording_account(self.config, "s1", "unknown", {"provider_attempt": True, "usage": None})
         self.assertTrue(self.state()["unknown_usage"])
         self.assertIsNone(self.state()["cached_input_tokens"])
         self.assertIsNone(self.state()["reasoning_output_tokens"])
-        self.assertFalse(reader._recording_reserve(self.config, "s1", "later"))
+        self.assertTrue(reserve_recording(self.config, "s1", "later"))
 
     def test_breakdown_missing_invalid_or_historical_unknown_never_becomes_zero(self):
         reader.notice(self.config, self.event(), False)
@@ -854,13 +1042,13 @@ class ReaderStateTests(unittest.TestCase):
             with self.subTest(fields=fields):
                 if index < 3:
                     self.set_state(lambda data: data.update(cached_input_tokens=0, reasoning_output_tokens=0))
-                self.assertTrue(reader._recording_reserve(self.config, "s1", str(index)))
+                self.assertTrue(reserve_recording(self.config, "s1", str(index)))
                 self.assertTrue(reader._recording_account(self.config, "s1", str(index),
                     {"provider_attempt": True, "usage": {"input_tokens": 10, "output_tokens": 2, **fields}}))
                 self.assertIsNone(self.state()["cached_input_tokens"])
                 self.assertIsNone(self.state()["reasoning_output_tokens"])
         self.set_state(lambda data: (data.pop("cached_input_tokens"), data.pop("reasoning_output_tokens")))
-        self.assertTrue(reader._recording_reserve(self.config, "s1", "old-ledger"))
+        self.assertTrue(reserve_recording(self.config, "s1", "old-ledger"))
         self.assertTrue(reader._recording_account(self.config, "s1", "old-ledger", {
             "provider_attempt": True, "usage": {"input_tokens": 10, "output_tokens": 2,
             "cached_input_tokens": 8, "reasoning_output_tokens": 1}}))
@@ -909,12 +1097,11 @@ class ReaderStateTests(unittest.TestCase):
         return discovery, collect, FakeRuntime.instances[-1]
 
     def test_stale_routing_settlement_retires_only_old_inflight(self):
-        hook = self.root / "hook.json"
-        hook.write_text("policy A")
-        self.config["_config_path"] = hook
         holder = {}
         def changed(config,result):
-            hook.write_text("policy B")
+            service = json.loads(config['service_config'].read_text())
+            service['database_path'] += '.replacement-owner'
+            config['service_config'].write_text(json.dumps(service))
             new = {**config,"librarian_effort":"high"}
             new.pop("_reader_config_pin",None)
             holder["new"] = new
@@ -934,18 +1121,16 @@ class ReaderStateTests(unittest.TestCase):
         self.assertFalse(self.state()["unknown_usage"])
         self.assertEqual(self.state()["input_tokens"],23)
 
-    def test_optional_matching_room_resolves_requested_effort(self):
-        from librarian_policy import LibrarianBudget
-        for effort,headroom,matched in (("low",10000,True),("high",20000,False)):
+    def test_optional_matching_effort_does_not_create_spend_quota(self):
+        for effort in ("low", "high"):
             with self.subTest(effort=effort):
                 self.config["librarian_effort"] = effort
-                policy = LibrarianBudget(effort=effort)
-                discovery,_,_ = self.routing_run(initial=lambda d:d.update(input_tokens=policy.input_tokens-headroom))
-                self.assertEqual(discovery.call_count,1)  # Native witness read stays bounded separately.
-                self.assertEqual(self.state()["attempts"],2 if matched else 1)
-                for path in reader._directory(self.config).glob("*"):
-                    if path.is_file(): path.unlink()
-                FakeRuntime.instances.clear()
+                self.config["state_dir"] = self.root / effort
+                discovery, _, runtime = self.routing_run(initial=lambda d: d.update(input_tokens=10**12))
+                self.assertEqual(discovery.call_count, 1)
+                self.assertEqual(len(runtime.calls), 1)
+                self.assertEqual(self.state()["attempts"], 2)
+                self.assertEqual(self.state()["input_tokens"], 10**12 + 23)
 
     def test_routing_preflight_uses_one_policy_window_and_retains_unknown_work(self):
         from librarian_policy import resolve
@@ -990,25 +1175,22 @@ class ReaderStateTests(unittest.TestCase):
         self.assertEqual(state['routing_mode'], 'matched')
         self.assertIsNone(state['reservation'])
 
-    def test_last_call_goes_to_selector_not_optional_matching(self):
-        _, collect, runtime = self.routing_run(initial=lambda d: d.update(attempts=reader.MAX_ATTEMPTS-1))
-        self.assertEqual(collect.call_args.kwargs['routing_hints'], [])
+    def test_large_attempt_telemetry_does_not_block_matching_or_selection(self):
+        _, collect, runtime = self.routing_run(initial=lambda d: d.update(attempts=10**9))
+        self.assertEqual(len(collect.call_args.kwargs['routing_hints']), 1)
         self.assertEqual(len(runtime.calls), 1)
-        state = self.state()
-        self.assertEqual(state['attempts'], reader.MAX_ATTEMPTS)
-        self.assertNotIn('routing_usage', state)
-        self.assertEqual(state['input_tokens'], 10)
+        self.assertEqual(self.state()['attempts'], 10**9 + 2)
+        self.assertEqual(self.state()['input_tokens'], 23)
 
-    def test_near_token_limit_keeps_the_selector_not_matching(self):
-        for field, value in (('input_tokens', reader.MAX_INPUT-100),
-                             ('output_tokens', reader.MAX_OUTPUT-100)):
+    def test_large_token_telemetry_does_not_block_matching_or_selection(self):
+        for field in ('input_tokens', 'output_tokens'):
             with self.subTest(field=field):
                 self.config['state_dir'] = self.root / field
-                _, collect, runtime = self.routing_run(initial=lambda d: d.update({field:value}))
-                self.assertEqual(collect.call_args.kwargs['routing_hints'], [])
+                _, collect, runtime = self.routing_run(initial=lambda d: d.update({field: 10**12}))
+                self.assertEqual(len(collect.call_args.kwargs['routing_hints']), 1)
                 self.assertEqual(len(runtime.calls), 1)
-                self.assertNotIn('routing_usage', self.state())
-                self.assertEqual(self.state()['attempts'], 1)
+                self.assertEqual(self.state()['routing_usage']['attempts'], 1)
+                self.assertEqual(self.state()['attempts'], 2)
 
     def test_known_invalid_matching_output_is_charged_then_uses_baseline(self):
         _, collect, runtime = self.routing_run(change=lambda _c,r: r.update(routing=None, reason='invalid_output'))
@@ -1045,15 +1227,16 @@ class ReaderStateTests(unittest.TestCase):
         self.assertNotIn('routing_mode', self.state())
         self.assertEqual(self.state()['attempts'], 1)
 
-    def test_unknown_matching_usage_stops_selector_and_is_not_retried(self):
-        _, collect, runtime = self.routing_run(change=lambda _c,r: r.update(usage=None))
-        collect.assert_not_called()
-        self.assertEqual(runtime.calls, [])
+    def test_unknown_matching_usage_keeps_valid_hints_and_selector(self):
+        _, collect, runtime = self.routing_run(change=lambda _c, r: r.update(usage=None))
+        self.assertEqual(len(collect.call_args.kwargs['routing_hints']), 1)
+        self.assertEqual(len(runtime.calls), 1)
         state = self.state()
-        self.assertEqual(state['attempts'], 1)
+        self.assertEqual(state['attempts'], 2)
+        self.assertEqual((state['input_tokens'], state['output_tokens']), (10, 2))
         self.assertTrue(state['unknown_usage'])
         self.assertTrue(state['routing_usage']['unknown_usage'])
-        self.assertEqual(state['routing_mode'], 'usage_unresolved')
+        self.assertEqual(state['routing_mode'], 'matched')
 
     def test_cancelled_match_cost_is_settled_but_selector_does_not_run(self):
         _, _, runtime = self.routing_run(change=lambda c,_r: reader.close_turn(c,'s1','t1'))
@@ -1103,10 +1286,10 @@ class ReaderStateTests(unittest.TestCase):
         reader.notice(config, self.event(), False)
         pending = [True]
         seen = []
-        def step(_config, session, runtime, reserve, account, *, reserve_packet):
+        def step(_config, session, runtime):
             self.assertEqual(session, "s1")
-            self.assertTrue(reserve_packet("closed-job", {"turn": "t1", "request": hashlib.sha256(self.event()["prompt"].encode()).hexdigest()}))
-            self.assertTrue(account("closed-job", {"provider_attempt": True,
+            self.assertTrue(reserve_recording(_config, session, "closed-job", {"turn": "t1", "request": hashlib.sha256(self.event()["prompt"].encode()).hexdigest()}))
+            self.assertTrue(reader._recording_account(_config, session, "closed-job", {"provider_attempt": True,
                            "usage": {"input_tokens": 12, "output_tokens": 2}}))
             seen.append(runtime)
             pending[0] = False
@@ -1169,7 +1352,7 @@ class ReaderStateTests(unittest.TestCase):
                     self.assertEqual(len(calls), 1)
                     release.set(); worker.join(3)
                     self.assertFalse(worker.is_alive())
-                data = json.loads(reader._paths(config, "s1")[0].read_text())
+                data = reader.background_state.read_reader(config, "s1")
                 self.assertEqual(len(handoffs), 1)
                 self.assertEqual(data["attempts"], 2)
                 self.assertEqual(data["input_tokens"], 10 if unknown else 20)
@@ -1182,26 +1365,30 @@ class ReaderStateTests(unittest.TestCase):
 
 class PacketAccountingIntegrationTests(unittest.TestCase):
     setUp = ReaderStateTests.setUp
+    load_config = ReaderStateTests.load_config
     event = ReaderStateTests.event
     state = ReaderStateTests.state
+    load_config = ReaderStateTests.load_config
     set_state = ReaderStateTests.set_state
 
-    def test_exhausted_user_packet_does_not_block_end_or_next_user_packet(self):
+    def test_large_unknown_usage_does_not_block_selection_end_or_next_event(self):
         reader.notice(self.config, self.event(), True)
-        limit = reader.resolve(self.config).attempts
-        self.set_state(lambda data: data.update(attempts=limit))
-        with patch("hook_recall.collect_reader") as collect:
-            reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.01)
-        collect.assert_not_called()
+        self.set_state(lambda data: data.update(attempts=10**9, input_tokens=10**12,
+                                               output_tokens=10**12, unknown_usage=True))
+        with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}) as collect:
+            reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.05)
+        collect.assert_called_once()
+        self.assertEqual(self.state()["last_selection"]["origin"]["turn"], "t1")
         reader.close_turn(self.config, "s1", "t1")
-        self.assertTrue(reader._recording_reserve(self.config, "s1", "end-a"))
+        self.assertTrue(reserve_recording(self.config, "s1", "end-a"))
         self.assertTrue(reader._recording_account(self.config, "s1", "end-a", {
             "provider_attempt": True, "usage": {"input_tokens": 3, "output_tokens": 1}}))
         self.assertEqual(reader.notice(self.config, self.event("t2"), True)["outcome"], "queued")
         with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}):
             reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.05)
         self.assertEqual((self.state()["attempts"], self.state()["input_tokens"], self.state()["output_tokens"]),
-                         (limit + 2, 13, 3))
+                         (10**9 + 3, 10**12 + 23, 10**12 + 5))
+        self.assertTrue(self.state()["unknown_usage"])
         self.assertEqual(self.state()["last_selection"]["origin"]["turn"], "t2")
 
     def test_historical_replay_survives_history_eviction_reset_and_policy_reload(self):
@@ -1222,19 +1409,19 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
         reader.reset(current, "s1")
         self.assertEqual(reader.notice(current, self.event("packet-0"), True)["outcome"], "replay")
         ok, count = reader._state(current, "s1", lambda data: (
-            data["_accounting"].db.execute("SELECT count(*) FROM packets WHERE kind='user_message'").fetchone()[0], False))
+            data["_store"].db.execute("SELECT count(*) FROM events WHERE kind='user_message'").fetchone()[0], False))
         self.assertTrue(ok)
         self.assertEqual(count, 261)
 
-    def test_turnless_lifecycle_does_not_create_paid_maintenance_allowance(self):
+    def test_turnless_lifecycle_does_not_create_a_maintenance_source_event(self):
         reader.notice(self.config, self.event(), False)
         reader.close_turn(self.config, "s1", None)
         reader.end_session(self.config, "s1")
         reader.reset(self.config, "s1")
         self.assertFalse(reader._stewardship_reserve(self.config, "s1", "idle-without-end"))
-        self.assertFalse(reader._recording_reserve(self.config, "s1", "no-bound-source"))
+        self.assertFalse(reserve_recording(self.config, "s1", "no-bound-source"))
         ok, count = reader._state(self.config, "s1", lambda data: (
-            data["_accounting"].db.execute("SELECT count(*) FROM packets WHERE kind='turn_end'").fetchone()[0], False))
+            data["_store"].db.execute("SELECT count(*) FROM events WHERE kind='turn_end'").fetchone()[0], False))
         self.assertTrue(ok)
         self.assertEqual(count, 0)
 
@@ -1242,7 +1429,7 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
         digest = hashlib.sha256(self.event()["prompt"].encode()).hexdigest()
         reader.notice(self.config, self.event(), False)
         reader.close_turn(self.config, "s1", "t1")
-        self.assertTrue(reader._recording_reserve(self.config, "s1", "old-recording"))
+        self.assertTrue(reserve_recording(self.config, "s1", "old-recording"))
         reader.notice(self.config, self.event("t2"), False)
         reader.close_turn(self.config, "s1", "t2")
         result = {"provider_attempt": True, "usage": {"input_tokens": 9, "output_tokens": 3}}
@@ -1250,7 +1437,7 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
         self.assertTrue(reader._recording_account(self.config, "s1", "old-recording", result))
         reader.close_turn(self.config, "s1", "t1")
         def inspect(data):
-            ledger = data["_accounting"]
+            ledger = data["_store"]
             old = ledger.lookup("turn_end", "t1", digest)
             new = ledger.lookup("turn_end", "t2", digest)
             return (ledger.usage(old), ledger.usage(new), ledger.latest_end() == new), False
@@ -1261,132 +1448,198 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
         self.assertTrue(latest)
         self.assertEqual((self.state()["attempts"], self.state()["input_tokens"]), (1, 9))
 
-    def test_json_publication_failure_after_reservation_never_invokes_provider(self):
+    def test_control_save_failure_rolls_back_claim_before_provider_invocation(self):
         reader.notice(self.config, self.event(), True)
-        original_write = reader._write
-        durable = []
-        def fail_reserved(path, data):
-            if data.get("reservation") is not None and not durable:
-                with closing(sqlite3.connect(path.with_suffix(".accounting.sqlite3"))) as db:
-                    durable.append(db.execute("SELECT count(*) FROM calls WHERE status='reserved'").fetchone()[0])
-                self.assertIsNone(json.loads(path.read_bytes())["reservation"])
-                raise OSError("injected JSON publication failure after durable reservation")
-            return original_write(path, data)
-        with patch.object(reader, "_write", side_effect=fail_reserved), \
+        store_type = reader.background_state.SessionStore
+        original_save = store_type.save_reader
+        uncommitted = []
+        def fail_reserved(store, data):
+            if data.get("reservation") is not None:
+                uncommitted.append(store.db.execute("SELECT count(*) FROM calls WHERE status='reserved'").fetchone()[0])
+                raise OSError("injected control save failure in reservation transaction")
+            return original_save(store, data)
+        with patch.object(store_type, "save_reader", new=fail_reserved), \
              patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}):
             reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.05)
-        self.assertEqual(durable, [1])
+        self.assertEqual(uncommitted, [1])
         self.assertEqual(sum(len(runtime.calls) for runtime in FakeRuntime.instances), 0)
-        self.assertEqual(self.state()["attempts"], 1)
+        self.assertEqual(self.state()["attempts"], 0)
+        self.assertIsNone(self.state()["reservation"])
+        with reader.background_state.inspect_session(self.config, "s1") as store:
+            self.assertEqual(store.db.execute("SELECT count(*) FROM calls").fetchone()[0], 0)
         self.assertEqual(reader.notice(self.config, self.event(), True)["outcome"], "replay")
 
-    def test_db_accounting_repair_never_resurrects_old_delivery_state(self):
+    def test_failed_settlement_keeps_original_claim_and_retry_settles_once(self):
         reader.notice(self.config, self.event(), False)
         reader.close_turn(self.config, "s1", "t1")
-        with patch.object(reader, "_write", side_effect=OSError("lost JSON publication")):
-            self.assertFalse(reader._recording_reserve(self.config, "s1", "durable"))
-        path, _ = reader._paths(self.config, "s1")
-        state = json.loads(path.read_bytes())
-        state.update(active=None, pending=None, ready=None, inflight=None)
-        path.write_text(json.dumps(state))
-        self.assertTrue(reader._state(self.config, "s1", lambda data: (None, False))[0])
-        repaired = self.state()
-        self.assertEqual(repaired["reservation"], {"recording": "durable"})
-        self.assertEqual(repaired["attempts"], 1)
+        self.assertTrue(reserve_recording(self.config, "s1", "durable"))
+        before = self.state()
+        result = {"provider_attempt": True, "usage": {"input_tokens": 9, "output_tokens": 3}}
+        with patch.object(reader.background_state.SessionStore, "save_reader", side_effect=OSError("control save failed")):
+            self.assertFalse(reader._recording_account(self.config, "s1", "durable", result))
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.state()["reservation"], {"recording": "durable"})
+        self.assertTrue(reader._recording_account(self.config, "s1", "durable", result))
+        self.assertTrue(reader._recording_account(self.config, "s1", "durable", result))
+        self.assertEqual((self.state()["attempts"], self.state()["input_tokens"], self.state()["output_tokens"]), (1, 9, 3))
+        self.assertIsNone(self.state()["reservation"])
         for key in ("active", "pending", "ready", "inflight"):
-            self.assertIsNone(repaired[key])
-        self.assertTrue(reader._recording_account(self.config, "s1", "durable", {"provider_attempt": False}))
+            self.assertEqual(self.state()[key], before[key])
 
-    def legacy(self, config=None, *, active=False, **changes):
-        config = config or self.config
-        fixture = json.loads((Path(__file__).parent / "fixtures" / "codex-reader-state-revision36.json").read_bytes())
-        data = fixture["state"]
-        if reader.capture_source.source_host(config) == "claude_code":
-            data["schema"] = "mneme.claude-reader.state.v1"
-        if active:
-            data["active"] = {"turn": "old", "request": hashlib.sha256(b"old prompt").hexdigest(),
-                              "epoch": 0, "cue": "old prompt", "closed": False}
-        data.update(changes)
-        path, _ = reader._paths(config, "s1")
-        host_files.ensure_state_directory(path.parent)
-        raw = json.dumps(data, indent=2).encode() + b"\n"
-        path.write_bytes(raw)
-        return path, raw
+    def legacy_fixture(self, host, case="legacy_consumed", *, suffix=""):
+        # Reuse the immutable prior-writer capsule, not a hand-built facsimile of
+        # the old accounting format. Do not import the old runnable test suite.
+        import importlib.util
+        import background_adopt
+        fixtures = Path(__file__).parent / "fixtures" / "background-state-be3fd124"
+        spec = importlib.util.spec_from_file_location("reader_prior_fixture", fixtures / "probe.py")
+        prior = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prior)
+        root = self.root.resolve() / (host + "-" + case + suffix)
+        marker = prior.materialize(fixtures / "cases" / host / case, root)
+        config = {**self.config, "state_dir": root}
+        if host == "claude_code":
+            config.update(source_host=host, schema="mneme.claude-hooks.config.v1")
+        files = background_adopt.paths(config, marker["session"])
+        return config, marker["session"], files
 
-    def test_legacy_migration_crash_requires_exact_preimage_and_tombstones_active(self):
+    def test_ordinary_state_and_worker_never_implicitly_adopt_legacy(self):
         for host in ("codex", "claude_code"):
             with self.subTest(host=host):
-                config = ({**self.config, "source_host": host, "schema": "mneme.claude-hooks.config.v1"}
-                          if host == "claude_code" else dict(self.config))
-                config.pop("_reader_config_pin", None)
-                path, raw = self.legacy(config, active=True)
-                with patch.object(reader, "_write", side_effect=OSError("after DB commit")):
-                    self.assertFalse(reader._state(config, "s1", lambda data: (None, False))[0])
-                self.assertEqual(path.read_bytes(), raw)
-                db_path = path.with_suffix(".accounting.sqlite3")
-                self.assertTrue(db_path.is_file())
-                path.write_bytes(raw + b" ")
-                self.assertFalse(reader._state(config, "s1", lambda data: (None, False))[0])
-                self.assertEqual(path.read_bytes(), raw + b" ")
-                path.write_bytes(raw)
-                self.assertTrue(reader._state(config, "s1", lambda data: (None, False))[0])
-                state = json.loads(path.read_bytes())
-                self.assertEqual(state["schema"], reader.capture_source.schema(config, reader.SCHEMA, "reader"))
-                self.assertEqual((state["attempts"], state["input_tokens"], state["unknown_usage"]), (71, 350000, True))
-                with closing(sqlite3.connect(db_path)) as db:
-                    self.assertEqual(db.execute("SELECT legacy_hash,legacy_raw FROM meta").fetchone(),
-                                     (hashlib.sha256(raw).hexdigest(), raw))
-                self.assertEqual(reader.notice(config, self.event("old", "old prompt"), True)["outcome"], "replay")
-                ok, allowed = reader._state(config, "s1", lambda data: (data["_accounting"].allowed(
-                    data["_accounting"].lookup("user_message", "old", hashlib.sha256(b"old prompt").hexdigest()),
-                    reader.resolve(config)), False))
-                self.assertTrue(ok)
-                self.assertFalse(allowed)
+                config, session, files = self.legacy_fixture(host)
+                before = {kind: files[kind].read_bytes() for kind in ("reader", "recording", "database")}
+                callbacks = []
+                self.assertFalse(reader._state(config, session, lambda data: (callbacks.append(data), True))[0])
+                reader.serve(config, session, runtime_factory=FakeRuntime, idle_seconds=.01)
+                self.assertEqual(callbacks, [])
+                self.assertEqual(FakeRuntime.instances, [])
+                self.assertEqual(before, {kind: files[kind].read_bytes() for kind in before})
 
-    def test_legacy_migration_holds_worker_lease_and_refuses_outstanding_work(self):
-        path, raw = self.legacy()
-        with path.with_suffix(".worker.lock").open("a+b") as lease:
-            host_files.lock_file(lease)
-            self.assertFalse(reader._state(self.config, "s1", lambda data: (None, False))[0])
-            self.assertEqual(path.read_bytes(), raw)
-            self.assertFalse(path.with_suffix(".accounting.sqlite3").exists())
-        for index, changes in enumerate(({"inflight": {"turn": "old"}},
-                {"reservation": {"recording": "old"}}, {"worker_pid": os.getpid()},
-                {"worker_identity": {"ambiguous": True}})):
-            config = {**self.config, "state_dir": self.root / ("legacy-" + str(index))}
-            with self.subTest(changes=changes):
-                refused, before = self.legacy(config, **changes)
-                self.assertFalse(reader._state(config, "s1", lambda data: (None, False))[0])
-                self.assertEqual(refused.read_bytes(), before)
-                self.assertFalse(refused.with_suffix(".accounting.sqlite3").exists())
-        self.assertTrue(reader._state(self.config, "s1", lambda data: (None, False))[0])
+    def test_explicit_adoption_preserves_consumed_events_not_usage_spend_gates(self):
+        import background_adopt
+        prompt = "This synthetic historical turn has already been consumed."
+        digest = hashlib.sha256(prompt.encode()).hexdigest()
+        for host in ("codex", "claude_code"):
+            with self.subTest(host=host):
+                config, session, files = self.legacy_fixture(host)
+                legacy_raw = files["reader"].read_bytes()
+                planning = background_adopt.configuration(config["state_dir"], host)
+                receipt = self.root.resolve() / (host + "-adoption")
+                self.assertEqual(background_adopt.apply(background_adopt.plan(planning, session), receipt)["status"], "complete")
+                self.assertEqual((receipt / "before-reader").read_bytes(), legacy_raw)
+                old = {**self.event("consumed", prompt), "session_id": session}
+                self.assertEqual(reader.notice(config, old, True)["outcome"], "replay")
+                reader.close_turn(config, session, "consumed")
+                self.assertFalse(reader._stewardship_reserve(config, session, "consumed-upkeep"))
+                self.assertFalse(reserve_recording(config, session, "consumed-recording", {"turn": "consumed", "request": digest}))
+                with reader.background_state.inspect_session(config, session) as store:
+                    for kind in ("user_message", "turn_end"):
+                        event = store.lookup(kind, "consumed", digest)
+                        self.assertIsNotNone(event)
+                        self.assertFalse(store.allowed(event))
+                # High/unknown retained usage does not consume an unrelated new
+                # source. The explicit consumed identities above are the guard.
+                fresh = {**self.event("new", "A genuinely new task"), "session_id": session}
+                self.assertEqual(reader.notice(config, fresh, True)["outcome"],
+                                 "queued" if host == "codex" else "skipped")
+                reader.close_turn(config, session, "new")
+                self.assertTrue(reserve_recording(config, session, "new-recording"))
+                self.assertTrue(reader._recording_account(config, session, "new-recording", {
+                    "provider_attempt": True, "usage": None}))
+                current = reader.background_state.read_reader(config, session)
+                self.assertEqual(current["attempts"], 72)
+                self.assertTrue(current["unknown_usage"])
 
-    def test_direct_serve_migrates_quiescent_legacy_before_claiming_worker_lease(self):
-        path, raw = self.legacy()
-        # Existing reader states have the original session lock sibling; serve
-        # is existing-only and does not invent a missing parent lock.
-        path.with_suffix(".lock").touch(mode=0o600)
-        reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=.01)
-        state = json.loads(path.read_bytes())
-        self.assertEqual(state["schema"], reader.SCHEMA)
-        self.assertEqual(state["attempts"], 71)
-        self.assertEqual(FakeRuntime.instances, [])
-        with closing(sqlite3.connect(path.with_suffix(".accounting.sqlite3"))) as db:
-            self.assertEqual(db.execute("SELECT legacy_raw FROM meta").fetchone()[0], raw)
-        with path.with_suffix(".worker.lock").open("rb+") as lease:
-            host_files.lock_file(lease, blocking=False)
+    def test_first_semantic_bind_retires_unproved_adopted_reader_context_only(self):
+        import background_adopt
+        fields = ("active", "pending", "ready", "prior", "emitted", "last_selection")
+        for host in ("codex", "claude_code"):
+            for reserved in (False, True):
+                with self.subTest(host=host, reserved=reserved):
+                    suffix = "-reserved" if reserved else "-ready"
+                    config, session, files = self.legacy_fixture(host, "idle", suffix=suffix)
+                    original = {kind: files[kind].read_bytes() for kind in ("reader", "recording", "database")}
+                    legacy = json.loads(original["reader"])
+                    planning = background_adopt.configuration(config["state_dir"], host)
+                    receipt = self.root.resolve() / (host + suffix + "-adoption")
+                    self.assertEqual(background_adopt.apply(background_adopt.plan(planning, session), receipt)["status"], "complete")
+                    # The prior policy is only an opaque legacy byte pin. The
+                    # first checked mapping must not reinterpret its task under
+                    # this newly selected workspace and recall policy.
+                    workspace = self.root.resolve() / (host + suffix + "-workspace")
+                    workspace.mkdir()
+                    config.update(project_root=workspace, memory_mode="async", recall_mode="automatic")
+                    with reader.background_state.transaction(config, session) as store:
+                        data = store.load_reader()
+                        self.assertNotIn("config_pin", data)
+                        self.assertEqual(data["legacy_config_pin"], legacy["config_pin"])
+                        original_adoption = dict(data["adoption"])
+                        old_generation = data["generation"]
+                        old_context_generation = data["context_generation"]
+                        active = {**data["active"], "closed": False}
+                        pending = {key: active[key] for key in ("turn", "request", "epoch")}
+                        # Only the disposable imported control is varied; the
+                        # historical capsule and adopter backups stay immutable.
+                        data.update(active=active, pending=pending, inflight=pending,
+                                    ready={**pending, "fence": data["fence"], "cards": [CARD_A]},
+                                    prior="Unproved legacy task context.", emitted=[[CARD_B["id"], "old"]],
+                                    last_selection={"origin": {**pending, "generation": old_generation}})
+                        if reserved:
+                            event = store.lookup("user_message", pending["turn"], pending["request"])
+                            self.assertTrue(store.reserve(event, "legacy-inflight-proof", pending))
+                        store.save_reader(data)
 
-    def test_retained_closed_legacy_end_cannot_gain_new_maintenance_budget(self):
-        path, raw = self.legacy(active=True)
-        legacy = json.loads(raw)
-        legacy["active"]["closed"] = True
-        path.write_text(json.dumps(legacy))
-        self.assertTrue(reader._state(self.config, "s1", lambda data: (None, False))[0])
-        reader.close_turn(self.config, "s1", "old")
-        self.assertFalse(reader._stewardship_reserve(self.config, "s1", "old-end-upkeep"))
-        self.assertFalse(reader._recording_reserve(self.config, "s1", "old-source", {
-            "turn": "old", "request": hashlib.sha256(b"old prompt").hexdigest()}))
-        self.assertEqual(self.state()["attempts"], 71)
+                    def durable_snapshot():
+                        with reader.background_state.inspect_session(config, session) as store:
+                            result = {table: store.db.execute("SELECT * FROM " + table + " ORDER BY 1").fetchall()
+                                      for table in ("events", "calls", "recording_jobs", "recording_turns")}
+                            result["meta"] = store.db.execute("SELECT aggregate,routing,extra,latest_user,latest_end,workspace FROM meta").fetchall()
+                            result["other_control"] = store.db.execute("SELECT * FROM control WHERE kind!='reader' ORDER BY kind").fetchall()
+                            return result
+                    before = durable_snapshot()
+                    observed = []
+                    def inspect_bound(data):
+                        observed.append({key: data.get(key) for key in (*fields, "inflight")})
+                        return None, False
+                    self.assertTrue(reader._state(config, session, inspect_bound, create=False)[0])
+                    self.assertEqual(len(observed), 1)
+                    after = reader.background_state.read_reader(config, session)
+                    for key in ("active", "pending", "ready"):
+                        self.assertIsNone(observed[0][key])
+                        self.assertIsNone(after[key])
+                    self.assertEqual(observed[0]["prior"], "")
+                    self.assertEqual(observed[0]["emitted"], [])
+                    self.assertIsNone(observed[0]["last_selection"])
+                    self.assertNotIn("last_selection", after)
+                    self.assertEqual(after["inflight"], pending if reserved else None)
+                    self.assertEqual(observed[0]["inflight"], pending if reserved else None)
+                    self.assertNotEqual(after["generation"], old_generation)
+                    self.assertEqual(after["context_generation"], old_context_generation + 1)
+                    self.assertEqual(after["legacy_config_pin"], legacy["config_pin"])
+                    self.assertEqual(after["config_pin"], reader._config_current(config))
+                    for key, value in original_adoption.items():
+                        self.assertEqual(after["adoption"][key], value)
+                    retirement = after["adoption"]["reader_context_retired"]
+                    self.assertEqual(retirement["reason"], "legacy_policy_unverified")
+                    self.assertEqual(retirement["generation"], old_generation)
+                    self.assertTrue(set(fields) <= set(retirement["fields"]))
+                    self.assertEqual(durable_snapshot(), before)
+                    # A repeat semantic bind must not retire context again or
+                    # alter attribution/history. Ready delivery remains empty.
+                    self.assertTrue(reader._state(config, session, lambda data: (None, False), create=False)[0])
+                    again = reader.background_state.read_reader(config, session)
+                    self.assertEqual((again["generation"], again["context_generation"]),
+                                     (after["generation"], after["context_generation"]))
+                    delivery = reader.consume(config, {"session_id": session, "turn_id": pending["turn"]})
+                    self.assertEqual(delivery["cards"], [])
+                    if not reserved:
+                        with patch("hook_recall.collect_reader") as collect:
+                            reader.serve(config, session, runtime_factory=FakeRuntime, idle_seconds=.01)
+                        collect.assert_not_called()
+                        self.assertEqual(FakeRuntime.instances, [])
+                    self.assertEqual(durable_snapshot(), before)
+                    for kind, raw in original.items():
+                        self.assertEqual((receipt / ("before-" + kind)).read_bytes(), raw)
 
     def test_ended_session_abandons_orphan_user_call_before_reserving_end_work(self):
         self.config["recording_mode"] = "automatic"
@@ -1394,10 +1647,10 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
         self.set_state(lambda data: data.update(inflight=data["pending"], reservation=data["pending"], attempts=1))
         pending = [True]
         calls = []
-        def step(config, session, runtime, reserve, account, *, reserve_packet):
-            self.assertTrue(reserve_packet("end-after-orphan", {
+        def step(config, session, runtime):
+            self.assertTrue(reserve_recording(config, session, "end-after-orphan", {
                 "turn": "t1", "request": hashlib.sha256(self.event()["prompt"].encode()).hexdigest()}))
-            self.assertTrue(account("end-after-orphan", {
+            self.assertTrue(reader._recording_account(config, session, "end-after-orphan", {
                 "provider_attempt": True, "usage": {"input_tokens": 7, "output_tokens": 2}}))
             pending[0] = False
             calls.append(True)
@@ -1433,47 +1686,101 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), unknown)
                 self.assertFalse(path.with_suffix(".accounting.sqlite3").exists())
 
-    def test_halted_runtime_is_replaced_only_for_new_packet(self):
+    def test_runtime_reload_during_native_read_requeues_only_unclaimed_source(self):
+        for call_present in (False, True):
+            with self.subTest(call_present=call_present):
+                self.config["state_dir"] = self.root / ("runtime-call" if call_present else "runtime-unclaimed")
+                config = self.load_config()
+                FakeRuntime.instances.clear()
+                runtimes, reads, wakes = [], [], []
+                class TaggedRuntime(FakeRuntime):
+                    def __init__(self, current, scratch):
+                        super().__init__(current, scratch)
+                        self.effort = reader.resolve(current).effort
+                        runtimes.append(self)
+                self.assertEqual(reader.notice(config, self.event(), True)["outcome"], "queued")
+                def collect(*args, **kwargs):
+                    reads.append(True)
+                    if len(reads) == 1:
+                        if call_present:
+                            # A completed routing call is sufficient to forbid
+                            # replay of this event, even without a selector call.
+                            with reader.background_state.transaction(config, "s1") as store:
+                                data = store.load_reader()
+                                active = data["active"]
+                                event = store.lookup("user_message", active["turn"], active["request"])
+                                self.assertTrue(store.reserve(event, "prior-routing", {"routing": data["inflight"]}, stage="routing"))
+                                self.assertTrue(store.settle("prior-routing", {
+                                    "provider_attempt": True, "usage": {"input_tokens": 3, "output_tokens": 1}}))
+                        raw = json.loads(config["_config_path"].read_text())
+                        raw["librarian_effort"] = "high"
+                        config["_config_path"].write_text(json.dumps(raw))
+                    return {"outcome": "ok", "cards": [CARD_A]}
+                def handoff(current, event, **kwargs):
+                    wakes.append((reader.resolve(current).effort, event, kwargs))
+                    # The retiring worker must release both real leases before
+                    # its bounded wake. A synchronous successor proves that.
+                    reader.serve(current, "s1", runtime_factory=TaggedRuntime, idle_seconds=.05)
+                    return {"outcome": "launched"}
+                with patch("hook_recall.collect_reader", side_effect=collect), \
+                     patch.object(reader, "background", side_effect=handoff):
+                    reader.serve(config, "s1", runtime_factory=TaggedRuntime, idle_seconds=.1)
+                self.assertEqual(runtimes[0].effort, "medium")
+                self.assertEqual(runtimes[0].calls, [])
+                self.assertTrue(all(runtime.closed for runtime in runtimes))
+                if call_present:
+                    self.assertEqual(wakes, [])
+                    self.assertEqual(len(reads), 1)
+                    self.assertEqual(sum(len(runtime.calls) for runtime in runtimes), 0)
+                    # A later worker may retire the orphaned interpretation, but
+                    # must not turn a settled source call into fresh inference.
+                    current = self.load_config(librarian_effort="high")
+                    with patch("hook_recall.collect_reader") as later:
+                        reader.serve(current, "s1", runtime_factory=TaggedRuntime, idle_seconds=.1)
+                    later.assert_not_called()
+                    state = reader.background_state.read_reader(current, "s1")
+                    self.assertEqual((state["attempts"], state["input_tokens"]), (1, 3))
+                else:
+                    self.assertEqual(len(wakes), 1)
+                    self.assertEqual(wakes[0][0], "high")
+                    self.assertEqual(len(reads), 2)
+                    self.assertEqual([(runtime.effort, len(runtime.calls)) for runtime in runtimes],
+                                     [("medium", 0), ("high", 1)])
+                    state = reader.background_state.read_reader(config, "s1")
+                    self.assertEqual((state["attempts"], state["input_tokens"]), (1, 10))
+                self.assertIsNone(state["pending"])
+                self.assertIsNone(state["inflight"])
+                self.assertIsNone(state["reservation"])
+                current = self.load_config(librarian_effort="high")
+                self.assertEqual(reader.notice(current, self.event(), True)["outcome"], "replay")
+
+    def test_unknown_usage_does_not_replace_healthy_runtime_for_independent_event(self):
         owner = self
         calls = []
-        class HaltingRuntime(FakeRuntime):
-            def __init__(self, config, scratch_dir):
-                super().__init__(config, scratch_dir)
-                self._halted = False
+        class UnknownUsageRuntime(FakeRuntime):
             def select(self, dialogue, cards):
-                owner.assertFalse(self._halted)
                 calls.append(self)
                 if len(calls) == 1:
-                    self._halted = True
                     reader.notice(owner.config, owner.event("t2"), True)
-                    return {"selected_ids": [], "reason": "usage_unknown", "provider_attempt": True, "usage": None}
+                    return {"selected_ids": [CARD_A["id"]], "reason": "selected",
+                            "provider_attempt": True, "usage": None}
                 return dict(FakeRuntime.result)
         reader.notice(self.config, self.event(), True)
         with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}):
-            reader.serve(self.config, "s1", runtime_factory=HaltingRuntime, idle_seconds=.1)
+            reader.serve(self.config, "s1", runtime_factory=UnknownUsageRuntime, idle_seconds=.1)
         self.assertEqual(len(calls), 2)
-        self.assertIsNot(calls[0], calls[1])
-        self.assertTrue(calls[0]._halted)
+        self.assertIs(calls[0], calls[1])
         self.assertTrue(calls[0].closed)
         self.assertTrue(self.state()["unknown_usage"])
+        self.assertEqual((self.state()["attempts"], self.state()["input_tokens"]), (2, 10))
         self.assertEqual(self.state()["last_selection"]["origin"]["turn"], "t2")
-        probe = reader._PacketRuntime(HaltingRuntime, self.config, self.root)
-        self.assertTrue(probe.bind("same"))
-        probe.runtime._halted = True
-        original = probe.runtime
-        self.assertFalse(probe.bind("same"))
-        self.assertIs(probe.runtime, original)
-        self.assertTrue(original._halted)
-        self.assertTrue(probe.bind("different"))
-        self.assertIsNot(probe.runtime, original)
-        probe.close()
-
 
 class ReaderWakeTests(unittest.TestCase):
     setUp = ReaderStateTests.setUp
     event = ReaderStateTests.event
     set_state = ReaderStateTests.set_state
     state = ReaderStateTests.state
+    load_config = ReaderStateTests.load_config
 
     def after_short_contention(self, operation, *, while_locked=lambda: None):
         """Release a real temporary-file lock only after the caller hit it."""
@@ -1533,25 +1840,29 @@ class ReaderWakeTests(unittest.TestCase):
         self.assertEqual(reader.consume(self.config, self.event("t1"))["outcome"], "empty")
         self.assertEqual(self.state()["attempts"], 0)
 
-    def test_waiting_state_refuses_config_changed_while_lock_was_held(self):
+    def test_waiting_state_refuses_rebound_config_without_mutating_control(self):
         reader.notice(self.config, self.event(), True)
-        path, _ = reader._paths(self.config, "s1")
-        current_bytes = []
-        def change_policy():
-            self.config["service_config"].write_text('{"new_policy":true}')
-            new = dict(self.config)
-            new.pop("_reader_config_pin", None)
-            data = self.state()
-            data["config_pin"] = reader._config_current(new)
-            path.write_text(json.dumps(data))
-            current_bytes.append(path.read_bytes())
+        before = self.state()
+        original = reader._config_current
+        pins = iter((before['config_pin'], None))
         mutations = []
-        result = self.after_short_contention(lambda: reader._state(self.config, "s1",
-            lambda data: (mutations.append(data), True), lock_timeout=reader.STATE_LOCK_SECONDS),
-            while_locked=change_policy)
+        # Force a semantic rebound while the lock is held, without consulting an
+        # old JSON mirror or taking a second advisory reader lock.
+        def change_policy():
+            database = reader.background_state.paths(self.config, "s1").database
+            with closing(sqlite3.connect(database)) as db:
+                data = json.loads(db.execute("SELECT payload FROM control WHERE kind='reader'").fetchone()[0])
+                data['config_pin'] = 'f' * 64
+                db.execute("UPDATE control SET payload=? WHERE kind='reader'", (json.dumps(data),))
+                db.commit()
+        with patch.object(reader, '_config_current', side_effect=lambda _config: next(pins, None)):
+            result = self.after_short_contention(lambda: reader._state(self.config, "s1",
+                lambda data: (mutations.append(data), True), lock_timeout=reader.STATE_LOCK_SECONDS),
+                while_locked=change_policy)
         self.assertEqual(result, (False, None))
         self.assertEqual(mutations, [])
-        self.assertEqual(path.read_bytes(), current_bytes[0])
+        after = self.state()
+        self.assertEqual(after, {**before, 'config_pin': 'f' * 64})
 
     def test_waiting_stale_paid_settlement_remains_admitted(self):
         reader.notice(self.config, self.event(), True)
@@ -1560,7 +1871,7 @@ class ReaderWakeTests(unittest.TestCase):
             self.assertEqual(data["reservation"], {"recording": "paid"})
             result = {"provider_attempt": True, "usage": {"input_tokens": 7, "output_tokens": 2,
                                 "cached_input_tokens": 3, "reasoning_output_tokens": 1}}
-            return data["_accounting"].settle("recording:paid", result), True
+            return data["_store"].settle("recording:paid", result), True
         result = self.after_short_contention(lambda: reader._state(self.config, "s1", settle,
             allow_stale=True, lock_timeout=reader.STATE_LOCK_SECONDS),
             while_locked=lambda: self.config["service_config"].write_text('{"changed":true}'))
@@ -1586,11 +1897,11 @@ class ReaderWakeTests(unittest.TestCase):
         self.assertIsNone(self.state()["pending"])
 
     def test_idle_exit_hands_off_latest_pending_after_releasing_both_leases(self):
-        self.config.update(_config_path=self.root / "hook.json", _background_maintenance=True)
-        self.config["_config_path"].write_text("{}")
+        self.config = self.load_config()
+        self.config['_background_maintenance'] = True
         reader.notice(self.config, self.event("initial"), False)
         self.set_state(lambda data: data.update(worker_pid=os.getpid()))
-        original_state, original_write, original_background = reader._state, reader._write, reader.background
+        original_state, original_bound, original_background = reader._state, reader._bound_state, reader.background
         wake_results, release_probes = [], []
         ticks = iter((0.0, 0.0, 0.0))
         def state(*args, **kwargs):
@@ -1599,13 +1910,13 @@ class ReaderWakeTests(unittest.TestCase):
                 wake_results.append(original_background(self.config, {
                     "hook_event_name": "Stop", "session_id": "s1"}))
             return original_state(*args, **kwargs)
-        def write(path, data):
+        def bound(data):
             if data.get("worker_pid") is None and not release_probes:
                 # The other slot is held below. A fresh worker needs OUR slot,
                 # not just an unlocked per-session lease, before seeing PID=None.
                 self.assert_leases_available()
                 release_probes.append(True)
-            return original_write(path, data)
+            return original_bound(data)
         def wake(config, event, **kwargs):
             self.assertEqual(kwargs, {"pending_only": True})
             self.assert_leases_available()
@@ -1619,7 +1930,7 @@ class ReaderWakeTests(unittest.TestCase):
         with other_slot.open("a+b") as held:
             host_files.lock_file(held)
             with patch.object(reader, "_state", side_effect=state), \
-                 patch.object(reader, "_write", side_effect=write), \
+                 patch.object(reader, "_bound_state", side_effect=bound), \
                  patch.object(reader, "background", side_effect=wake), \
                  patch.object(reader.time, "monotonic", side_effect=lambda: next(ticks, 301.0)), \
                  patch.object(reader.time, "sleep"), \
@@ -1647,12 +1958,11 @@ class ReaderWakeTests(unittest.TestCase):
         wake.assert_not_called()
         self.assertEqual(self.state()["attempts"], 0)
 
-    def test_idle_pending_without_allowance_or_with_paid_work_does_not_renew(self):
-        for index, change in enumerate(({"unknown_usage": True}, {"attempts": reader.resolve(self.config).attempts},
-                       {"reservation": {"recording": "paid"}}, {"ended": True})):
+    def test_idle_pending_with_execution_blocker_does_not_renew(self):
+        for index, change in enumerate(({"reservation": {"recording": "paid"}}, {"ended": True})):
             with self.subTest(change=change):
-                reader.reset(self.config, "s1")
-                self.set_state(lambda data: data.update(unknown_usage=False, attempts=0, reservation=None))
+                self.config['state_dir'] = self.root / ('blocked-' + str(index))
+                self.config.pop('_reader_config_pin', None)
                 reader.notice(self.config, self.event(turn="idle-" + str(index)), True)
                 self.set_state(lambda data: data.update(change))
                 before = self.state()
@@ -1661,6 +1971,17 @@ class ReaderWakeTests(unittest.TestCase):
                 wake.assert_not_called()
                 for key in ("attempts", "input_tokens", "output_tokens", "unknown_usage", "reservation"):
                     self.assertEqual(self.state()[key], before[key])
+
+    def test_idle_pending_with_large_or_unknown_telemetry_still_renews(self):
+        for index, change in enumerate(({"unknown_usage": True}, {"attempts": 10**9})):
+            with self.subTest(change=change):
+                self.config['state_dir'] = self.root / ('telemetry-' + str(index))
+                self.config.pop('_reader_config_pin', None)
+                reader.notice(self.config, self.event(turn="idle-" + str(index)), True)
+                self.set_state(lambda data: data.update(change))
+                with patch.object(reader, "background", return_value={"outcome": "no_config"}) as wake:
+                    reader.serve(self.config, "s1", runtime_factory=FakeRuntime, idle_seconds=0)
+                wake.assert_called_once()
 
     def test_capacity_refusal_with_failed_pending_drop_does_not_self_respawn(self):
         reader.notice(self.config, self.event(), True)
@@ -1737,8 +2058,7 @@ class ReaderWakeTests(unittest.TestCase):
         self.assertEqual(self.state()["worker_pid"], 987654)
 
     def test_recall_only_generation_handoff_keeps_owner_pid_until_runtime_and_leases_close(self):
-        self.config.update(_config_path=self.root / "hook.json")
-        self.config["_config_path"].write_text("{}")
+        self.config = self.load_config()
         reader.notice(self.config, self.event(), True)
         self.set_state(lambda data: data.update(worker_pid=os.getpid(), worker_identity=None))
         generation = self.state()["generation"]
@@ -1789,6 +2109,7 @@ class ReaderConcernTests(unittest.TestCase):
     event = ReaderStateTests.event
     set_state = ReaderStateTests.set_state
     state = ReaderStateTests.state
+    load_config = ReaderStateTests.load_config
 
     def test_notice_after_durable_usage_then_once_only_bound_delivery(self):
         self.config["recording_mode"] = "automatic"
@@ -1824,6 +2145,36 @@ class ReaderConcernTests(unittest.TestCase):
         self.assertIn("Advice differs. Which scope?", result["context"])
         self.assertEqual(self.state()["last_delivery"]["registered_concern_count"], 1)
         self.assertEqual(reader.consume(self.config, self.event())["cards"], [])
+
+    def test_recording_revocation_during_selection_blocks_concern_native_write(self):
+        from fixture_source_turn import concern_row
+        row = concern_row(CARD_A['id'], CARD_B['id'])
+        nomination = {'kind': 'disagreement', 'left_id': CARD_A['id'], 'right_id': CARD_B['id'],
+                      'caveat': 'Advice differs', 'missing_fact': 'Which scope?'}
+        self.config = self.load_config(recording_mode='automatic')
+        owner = self
+        class Runtime(FakeRuntime):
+            def select(self, dialogue, cards, **kwargs):
+                hook = owner.config['_config_path']
+                current = json.loads(hook.read_text())
+                current['recording_mode'] = 'off'
+                hook.write_text(json.dumps(current))
+                return {**self.result, 'selected_ids': [CARD_A['id'], CARD_B['id']], 'concerns': [nomination]}
+        native = {'outcome': 'ok', 'cards': [{**CARD_A, 'fingerprint': 'a' * 64},
+                  {**CARD_B, 'fingerprint': 'b' * 64}], 'db_id': PROJECT_DB,
+                  'concern_endpoints': {e['id']: e for e in row['notice']['binding']['endpoints']}}
+        def register(*args, **kwargs):
+            self.assertEqual(self.state()['input_tokens'], 10)
+            self.assertIsNotNone(reader._config_current(self.config))
+            self.assertFalse(kwargs['allowed']())
+            return []
+        reader.notice(self.config, self.event(), True)
+        with patch('hook_recall.collect_reader', return_value=native), \
+             patch('hook_recall.register_reader_concerns', side_effect=register) as notice, \
+             patch('recording_jobs.has_work', return_value=False):
+            reader.serve(self.config, 's1', runtime_factory=Runtime, idle_seconds=.05)
+        notice.assert_called_once()
+        self.assertEqual(self.state()['attempts'], 1)
 
     def test_invalid_pair_does_not_acquire_maintenance_authority(self):
         class Runtime:
@@ -1952,11 +2303,12 @@ class ConditionalEntryWorkerTests(unittest.TestCase):
         core = copy.deepcopy(data)
         core["ready"]["cards"][0].pop("conditional_binding")
         core["ready"]["cards"][0].pop("entry_kind")
-        size = len(json.dumps(core, ensure_ascii=False, separators=(",", ":")).encode())
-        with tempfile.TemporaryDirectory() as tmp, patch.object(reader, "MAX_STATE", size):
-            path = Path(tmp) / "state.json"
-            reader._write(path, data)
-            self.assertEqual(json.loads(path.read_text()), core)
+        control = {key: value for key, value in core.items()
+                   if key not in reader.background_state.DERIVED_READER_FIELDS}
+        size = len(json.dumps(control, ensure_ascii=False, separators=(",", ":")).encode())
+        with patch.object(reader, "MAX_STATE", size):
+            reader._bound_state(data)
+            self.assertEqual(data, core)
 
 
 class MiscReaderWorkerTests(unittest.TestCase):
@@ -2036,7 +2388,7 @@ class MiscReaderWorkerTests(unittest.TestCase):
         from hooks import _config
         current = _config(self.hook, workspace_binding=self.binding)
         self.assertTrue(reader._state(current, "s1", lambda d: (None, False))[0])
-        data = json.loads(reader._paths(current, "s1")[0].read_text())
+        data = reader.background_state.read_reader(current, "s1")
         self.assertEqual((data["attempts"], data["input_tokens"], data["output_tokens"]), (3, 21, 4))
         self.assertEqual(data["reservation"], {"paid": "original workspace"})
         self.assertEqual(data["workspace_binding"], self.binding)

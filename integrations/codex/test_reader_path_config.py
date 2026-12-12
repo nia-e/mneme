@@ -10,7 +10,7 @@ from unittest.mock import patch
 import hooks
 import registry_runtime
 import store_registry
-from recording_jobs import _config_digest
+from background_config import recall_pin
 
 
 class ReaderPathConfigTests(unittest.TestCase):
@@ -66,7 +66,7 @@ class ReaderPathConfigTests(unittest.TestCase):
             original = copy.deepcopy(loaded)
             pin = loaded["_reader_config_pin"]
             command.write_bytes(b"second installed edition")
-            self.assertEqual(_config_digest(loaded), pin)
+            self.assertEqual(recall_pin(loaded), pin)
             self.assertEqual(loaded, original)
             self.assertEqual(loaded["reader_codex"], "codex")
             self.assertNotIn("reader_codex_sha256", loaded)
@@ -118,7 +118,7 @@ class ReaderPathConfigTests(unittest.TestCase):
             loaded = hooks._config(self.path, cwd=str(self.root), workspace_binding=binding)
             self.assertEqual(loaded["reader_codex"], "codex")
             self.assertNotIn("reader_codex_sha256", loaded)
-            self.assertEqual(loaded["_reader_config_pin"], _config_digest(loaded))
+            self.assertEqual(loaded["_reader_config_pin"], recall_pin(loaded))
             lookup.assert_not_called()
             spawn.assert_not_called()
         self.assertFalse((self.root / "state").exists())

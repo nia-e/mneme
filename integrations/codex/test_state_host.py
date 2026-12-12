@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import hooks
+import background_state
 import host_files
 import reader_worker as reader
 import recording_jobs as recording
@@ -29,7 +30,10 @@ class StateHostTests(unittest.TestCase):
                        "service_config": self.root / "service.json",
                        "recording_mode": "automatic", "memory_mode": "async", "memory_scope": "project",
                        "reader_model": "gpt-6.1-sol", "librarian_effort": "medium"}
-        self.config["service_config"].write_text("{}")
+        self.config["service_config"].write_text(json.dumps({
+            "mode": "connect", "url": "http://127.0.0.1:18766/",
+            "database_name": "project",
+            "database_path": str(self.root / ".mneme" / "codex-memory.db")}))
 
     def test_reader_first_then_hook_state_stays_private(self):
         self.assertEqual(reader.notice(self.config, {"session_id": "s", "turn_id": "t",
@@ -37,7 +41,7 @@ class StateHostTests(unittest.TestCase):
         path, lock = reader._paths(self.config, "s")
         for directory in (self.config["state_dir"], path.parent):
             host_files.check_private_directory(directory)
-        for file in (path, lock):
+        for file in (path, lock, background_state.paths(self.config, "s").database):
             host_files.check_private(file)
         with hooks._locked_state(self.config["state_dir"], "s") as hook_path:
             hooks._atomic_write(hook_path, {"schema": hooks.STATE_SCHEMA, "turns": {}})
@@ -97,19 +101,26 @@ print(outcome)
                 self.fail("multiply-linked lease admitted")
         self.assertEqual(path.read_bytes(), b"preserve")
 
-    def test_reader_paid_ledger_survives_publication_failure(self):
+    def test_reader_claim_and_control_survive_failed_transaction(self):
         event = {"session_id": "s", "turn_id": "t", "prompt": "Investigate parsing"}
-        reader.notice(self.config, event, True)
-        ok, _ = reader._state(self.config, "s", lambda data: (
-            data.update(attempts=3, input_tokens=19, output_tokens=5,
-                        reservation={"recording": "paid"}, unknown_usage=True), True))
+        self.assertEqual(reader.notice(self.config, event, True)["outcome"], "queued")
+        def claim(data):
+            store = data["_store"]
+            self.assertTrue(store.reserve(reader._packet(data, data["active"]),
+                "paid", {"recording": "paid"}, stage="recording"))
+            return None, True
+        ok, _ = reader._state(self.config, "s", claim)
         self.assertTrue(ok)
-        path, _ = reader._paths(self.config, "s")
+        path = background_state.paths(self.config, "s").database
         before = path.read_bytes()
-        with patch.object(reader.host_files, "atomic_write", side_effect=OSError("publication unavailable")):
+        before_control = background_state.read_reader(self.config, "s")
+        with patch.object(background_state.SessionStore, "save_reader", side_effect=OSError("publication unavailable")):
             ok, _ = reader._state(self.config, "s", lambda data: (data.update(prior="optional"), True))
         self.assertFalse(ok)
         self.assertEqual(path.read_bytes(), before)
+        state = background_state.read_reader(self.config, "s")
+        self.assertEqual(state["reservation"], {"recording": "paid"})
+        self.assertEqual(state, before_control)
 
     def test_unknown_or_reused_worker_pid_is_not_false_death_evidence(self):
         identity = {"pid": 42, "created": "first", "executable": "python"}
@@ -123,8 +134,10 @@ print(outcome)
             self.assertFalse(reader._alive(42, identity))
 
     def test_detached_worker_records_exact_spawned_identity(self):
-        self.config["_config_path"] = self.root / "hook.json"
-        self.config["_config_path"].write_text("{}")
+        config_path = self.root / "hook.json"
+        config_path.write_text(json.dumps({**self.config,
+            "schema": hooks.CONFIG_SCHEMA_V8, "reader_codex": "codex"}, default=str))
+        self.config = hooks._config(config_path)
         event = {"session_id": "s", "turn_id": "t", "prompt": "Investigate parsing"}
         reader.notice(self.config, event, True)
         child = Mock(pid=42)
@@ -134,13 +147,15 @@ print(outcome)
             self.assertEqual(reader.background(self.config, event)["outcome"], "launched")
         self.assertTrue(spawn.call_args.kwargs["detached"])
         identify.assert_called_once_with(child)
-        self.assertEqual(json.loads(reader._paths(self.config, "s")[0].read_bytes())["worker_identity"], identity)
+        self.assertEqual(background_state.read_reader(self.config, "s")["worker_identity"], identity)
 
     def test_recording_and_reader_slot_leases_release(self):
         ok, _ = recording._transaction(self.config, "s", lambda data: (None, True), create=True)
         self.assertTrue(ok)
         host_files.check_private(recording._path(self.config, "s"))
-        with os.fdopen(host_files.open_regular(recording._directory(self.config) / ".lock", os.O_RDWR), "r+b") as lock:
+        # Both lanes now share the per-session transaction lock; the old
+        # directory-wide recording lock only fences legacy adoption/creation.
+        with os.fdopen(host_files.open_regular(background_state.paths(self.config, "s").lock, os.O_RDWR), "r+b") as lock:
             host_files.lock_file(lock, blocking=False)
             self.assertFalse(recording._transaction(self.config, "s", lambda data: (None, False))[0])
         self.assertTrue(recording._transaction(self.config, "s", lambda data: (None, False))[0])

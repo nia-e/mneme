@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import host_files
+import background_state
 import reader_worker
 import recording_contract as contract
 import registry_recording
@@ -54,20 +55,18 @@ class HandoffTests(unittest.TestCase):
         self.native.start(); self.addCleanup(self.native.stop)
         self.config = {"schema": "mneme.codex-hooks.config.v13", "state_dir": self.root / "state",
             "project_root": self.root, "memory_scope": "registry", "memory_mode": "async", "recording_mode": "automatic",
+            "reader_model": "gpt-6.1-sol", "librarian_effort": "medium",
             "frozen_selection": self.selected.to_dict()}
         self.event = {"hook_event_name": "PostToolUse", "session_id": "s", "turn_id": "next",
                       "cwd": str(self.root)}
         self.activate()
 
     def activate(self, turn="next", closed=False):
-        directory = reader_worker._directory(self.config)
-        host_files.ensure_state_directory(directory)
-        path, lock = reader_worker._paths(self.config, "s")
-        host_files.atomic_write(lock, b"")
-        state = reader_worker._new()
-        state["config_pin"] = registry_recording.config_digest(self.config)
-        state["active"] = {"turn": turn, "closed": closed}
-        reader_worker._write(path, state)
+        with background_state.transaction(self.config, "s", create=True) as store:
+            state = store.load_reader() or reader_worker._new(self.config)
+            state["config_pin"] = reader_worker._config_current(self.config)
+            state["active"] = {"turn": turn, "closed": closed}
+            store.save_reader(state)
 
     def freeze(self, *, text=None, summary="A shared moment", body="This might matter to my sense of authorship.", related=(), key=None, effect=None):
         prompt, context = contract.prepare(observation() if text is None else observation(text),
@@ -156,9 +155,9 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(handoff.consume(self.config, {**self.event, "turn_id": "source"}, 4096)["outcome"], "deferred")
         self.assertEqual(handoff.consume(self.config, self.event, 4096)["reason"], "no_current_open_turn")
         self.activate("next")
-        path, _ = reader_worker._paths(self.config, "s")
-        state = json.loads(path.read_text()); state["context_generation"] += 1
-        reader_worker._write(path, state)
+        with background_state.transaction(self.config, "s") as store:
+            state = store.load_reader(); state["context_generation"] += 1
+            store.save_reader(state)
         self.assertEqual(handoff.consume(self.config, {**self.event, "hook_event_name": "UserPromptSubmit"}, 4096)["outcome"], "emitted")
 
     def test_closed_background_other_session_and_event_do_not_emit(self):
@@ -380,6 +379,7 @@ class HandoffTests(unittest.TestCase):
         registry.write_text(json.dumps({"schema": "mneme.stores.v1", "stores": [entry]}))
         self.selected = resolve(self.root, registry_path=registry)
         self.config.update(schema="mneme.codex-hooks.config.v12", frozen_selection=self.selected.to_dict())
+        self.config.pop("_reader_config_pin", None)  # This is a freshly loaded policy edition.
         self.activate()
         value = self.freeze(); self.assertEqual(handoff.enqueue(self.config, value)["outcome"], "queued")
         self.assertEqual(handoff.consume(self.config, self.event, 4096)["outcome"], "emitted")

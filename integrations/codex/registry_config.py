@@ -395,7 +395,9 @@ def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="c
         "programs": [{"name": name, "sha256": hashlib.sha256((sources / name).read_bytes()).hexdigest()}
                      for name in PROGRAMS],
         "installation": "not performed", "services": "not contacted",
-        "session_policy": "disable old hooks; close old sessions; quiesce all retained ledgers; start fresh sessions",
+        "session_policy": ("compatible updates retain existing sessions and history; "
+            "retained old background formats need explicit state adoption with quiesced workers, "
+            "not new sessions or accounting resets"),
         "dispatch_policy": "one device actor for all workspaces; no additive project hook actors"}
     if activity is not None:
         result["activity"] = activity
@@ -410,86 +412,115 @@ def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="c
 def quiescence(state_dir):
     """Read-only worker snapshot; disabling old hooks is a required precondition.
 
-    Probe existing files only, without creating/removing locks or editing paid
-    accounting. This is not a lock held across migration and cannot prevent a
-    still-enabled old hook from spawning a later worker. Historical state is
-    recognized only for liveness inspection, not accounting or migration admission.
+    Inspect the shared execution store and historical formats through one storage
+    classifier, then probe existing worker leases. Nothing here repairs, adopts or
+    creates state, and this snapshot is not a lock held across a transition.
     """
+    import background_state
+    import capture_source
     import host_files
     import host_process
+    import sqlite3
     import time
-    from reader_worker import _valid as valid_ledger, valid_legacy_state
-    from hooks import _bounded_json, MAX_STATE, HookError
     root = canonical_path(state_dir)
-    directory = root / "reader"
     result = {"schema": "mneme.codex-registry-quiescence.v1", "state_dir": str(root),
               "quiescent_snapshot": False, "coverage": "complete", "active_or_unknown": [],
               "worker_locks_checked": 0, "ledgers_checked": 0,
               "precondition": "disable old hooks and close their sessions before checking; this snapshot is not a migration lock",
               "preserved": "all files, queues, usage, unknown outcomes and receipts"}
-    try:
-        directory_fd = host_files.open_directory(directory)
-    except FileNotFoundError:
-        result.update(quiescent_snapshot=True, coverage="no retained reader directory")
-        return result
-    os.close(directory_fd)
-    names, name_bytes = [], 0
-    with os.scandir(directory) as entries:
-        for entry in entries:
-            name_bytes += len(entry.name.encode()) + 1
-            if name_bytes > 256 * 1024:
-                result["coverage"] = "directory byte limit"
-                return result
-            names.append(entry.name)
-    decoded_bytes = 0
     deadline = time.monotonic() + 10.0
-    for name in sorted(names):
-        if time.monotonic() >= deadline:
-            result["coverage"] = "liveness deadline"
+    name_bytes = 0
+    found_directory = False
+    found_state = False
+
+    def unknown(path, reason):
+        result["active_or_unknown"].append({"file": str(Path(path).relative_to(root)), "reason": reason})
+
+    def reader_status(path, data):
+        if (not isinstance(data, dict) or "worker_pid" not in data or "worker_identity" not in data
+                or data["worker_pid"] is not None and (type(data["worker_pid"]) is not int or not 0 < data["worker_pid"] <= 0xffffffff)
+                or data["worker_identity"] is not None and not isinstance(data["worker_identity"], dict)):
+            raise ValueError("unrecognized worker ledger")
+        result["ledgers_checked"] += 1
+        pid, expected = data["worker_pid"], data["worker_identity"]
+        if expected is not None and (pid is None or set(expected) != {"platform", "pid", "created", "executable"}
+                or expected.get("platform") not in ("windows", "posix") or expected.get("pid") != pid
+                or not isinstance(expected.get("executable"), str) or not expected["executable"]
+                or len(expected["executable"].encode()) > 32768
+                or (expected["platform"] == "posix" and (not isinstance(expected.get("created"), str)
+                    or len(expected["created"]) != 24))
+                or (expected["platform"] == "windows" and (type(expected.get("created")) is not int
+                    or expected["created"] < 0))):
+            raise ValueError("unrecognized worker identity")
+        if pid is not None:
+            alive = host_process.process_alive(pid)
+            actual = host_process.process_identity(pid) if alive is not False and expected is not None else None
+            if alive is not False and not (expected is not None and actual is not None and expected != actual):
+                unknown(path, "worker process active or unknown")
+
+    for host in capture_source.HOSTS:
+        config = {"state_dir": root, "source_host": host}
+        if host == capture_source.CLAUDE:
+            config["schema"] = "mneme.claude-hooks.config.v1"
+        directory = capture_source.directory(config, "reader")
+        try:
+            observed = background_state.inventory(config)
+        except (OSError, ValueError, TypeError, sqlite3.Error):
+            unknown(directory, "background state inventory unavailable")
+            continue
+        if not observed["complete"]:
+            result["coverage"] = "background inventory limit"
             return result
-        path = directory / name
-        if name.endswith(".worker.lock") or name.startswith("slot-") and name.endswith(".lock"):
-            try:
-                fd = host_files.open_regular(path, os.O_RDWR)
+        found_state = found_state or bool(observed["sessions"])
+        for row in observed["sessions"]:
+            if time.monotonic() >= deadline:
+                result["coverage"] = "liveness deadline"
+                return result
+            if (row["state"] not in ("current", "legacy")
+                    or row["state"] == "legacy" and row.get("legacy_admissible") is not True):
+                unknown(row["path"], "background state unavailable or unrecognized")
+                continue
+            if row["reader"] is not None:
                 try:
-                    host_files.lock_file(fd, blocking=False)
-                    result["worker_locks_checked"] += 1
-                finally:
-                    os.close(fd)
-            except (OSError, ValueError):
-                result["active_or_unknown"].append({"file": name, "reason": "worker lock held or unavailable"})
-        elif name.endswith(".json"):
-            try:
-                data, raw = _bounded_json(path, MAX_STATE, with_raw=True)
-                decoded_bytes += len(raw)
-                if decoded_bytes > 8 * 1024 * 1024:
-                    result["coverage"] = "ledger byte limit"
-                    return result
-                # Historical shape recognition is inspection-only: old worker state
-                # must remain visible without reopening legacy writer admission.
-                if (not (valid_ledger(data) or valid_legacy_state(data)) or "worker_pid" not in data
-                        or data["worker_pid"] is not None and (type(data["worker_pid"]) is not int or data["worker_pid"] <= 0)
-                        or data.get("worker_identity") is not None and not isinstance(data["worker_identity"], dict)):
-                    raise ValueError("unrecognized worker ledger")
-                result["ledgers_checked"] += 1
-                pid = data.get("worker_pid")
-                expected = data.get("worker_identity")
-                if expected is not None and (set(expected) != {"platform", "pid", "created", "executable"}
-                        or expected.get("platform") not in ("windows", "posix") or expected.get("pid") != pid
-                        or not isinstance(expected.get("executable"), str) or not expected["executable"]
-                        or len(expected["executable"].encode()) > 32768
-                        or (expected["platform"] == "posix" and (not isinstance(expected.get("created"), str)
-                            or len(expected["created"]) != 24))
-                        or (expected["platform"] == "windows" and (type(expected.get("created")) is not int
-                            or expected["created"] < 0))):
-                    raise ValueError("unrecognized worker identity")
-                if pid is not None:
-                    alive = host_process.process_alive(pid)
-                    actual = host_process.process_identity(pid) if alive is not False and expected is not None else None
-                    if alive is not False and not (expected is not None and actual is not None and expected != actual):
-                        result["active_or_unknown"].append({"file": name, "reason": "worker process active or unknown"})
-            except (OSError, ValueError, TypeError, HookError):
-                result["active_or_unknown"].append({"file": name, "reason": "worker ledger unavailable or unrecognized"})
+                    reader_status(row["path"], row["reader"])
+                except (OSError, ValueError, TypeError):
+                    unknown(row["path"], "worker ledger unavailable or unrecognized")
+        try:
+            directory_fd = host_files.open_directory(directory)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            unknown(directory, "reader directory unavailable")
+            continue
+        os.close(directory_fd)
+        found_directory = True
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if time.monotonic() >= deadline:
+                        result["coverage"] = "liveness deadline"
+                        return result
+                    name_bytes += len(entry.name.encode()) + 1
+                    if name_bytes > 256 * 1024:
+                        result["coverage"] = "directory byte limit"
+                        return result
+                    name = entry.name
+                    if not (name.endswith(".worker.lock") or name.startswith("slot-") and name.endswith(".lock")):
+                        continue
+                    path = directory / name
+                    try:
+                        fd = host_files.open_regular(path, os.O_RDWR)
+                        try:
+                            host_files.lock_file(fd, blocking=False)
+                            result["worker_locks_checked"] += 1
+                        finally:
+                            os.close(fd)
+                    except (OSError, ValueError):
+                        unknown(path, "worker lock held or unavailable")
+        except (OSError, ValueError):
+            unknown(directory, "reader directory unavailable")
+    if not found_directory and not found_state and not result["active_or_unknown"]:
+        result["coverage"] = "no retained reader directory"
     result["quiescent_snapshot"] = not result["active_or_unknown"]
     return result
 

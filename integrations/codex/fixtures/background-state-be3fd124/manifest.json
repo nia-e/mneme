@@ -1,0 +1,210 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 4035,
+      "sha256": "2c9e30b418afaaad34ee49f00597a29010de43467eb97820d772045f03c911ca"
+    },
+    "cases/claude_code/idle/case.json": {
+      "bytes": 1251,
+      "sha256": "7eda8dabdf7ab72ae00ad281d72a787c0d04d4af4408ea5703f6f4a13e673dcf"
+    },
+    "cases/claude_code/idle/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "7690cb29e122c0d1b6b6f1170e07f1e399f6eb2efca4ef488c324f072f562b10"
+    },
+    "cases/claude_code/idle/reader.json": {
+      "bytes": 862,
+      "sha256": "00bd49ae3aef87ed1caa5260fb439b6add1a269b811fe9f6273433f912dfae6f"
+    },
+    "cases/claude_code/idle/recording.json": {
+      "bytes": 2554,
+      "sha256": "472c582c17c5344894e625c246ac3be98c83100c9384abd3c36e6acb42842e2c"
+    },
+    "cases/claude_code/legacy_consumed/case.json": {
+      "bytes": 1078,
+      "sha256": "f7b77524c26eb28a93b7b7ad7998f9992e98f70a1be8a3ba1d56702e540c1c7e"
+    },
+    "cases/claude_code/legacy_consumed/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "c92897ba98ee12727eb94c6d1a96f47e4bae2c8b0ea410b35690fd043900e1ee"
+    },
+    "cases/claude_code/legacy_consumed/reader.json": {
+      "bytes": 862,
+      "sha256": "459a1e0606256ae9a99ef00aa637957984d8dbafdac7cdece4a0c3a16501e442"
+    },
+    "cases/claude_code/legacy_consumed/recording.json": {
+      "bytes": 312,
+      "sha256": "0f8e5df15d5ab8bb5049dba394e8062ce5d807806ff22010e2fbd5eb45904061"
+    },
+    "cases/claude_code/reserved/case.json": {
+      "bytes": 1384,
+      "sha256": "8d5d343b4c1a8844215624ed69433762d55141ae48507100e65c3e0ec33adb77"
+    },
+    "cases/claude_code/reserved/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "531275dcacc9c44d44a4c88b34e7b325a635a10c29ce4316aaba0185b10322d0"
+    },
+    "cases/claude_code/reserved/reader.json": {
+      "bytes": 1009,
+      "sha256": "9334de2eca4f1ddadc7fd553693675457bdbb25f3a9db4679fb019dc300bc362"
+    },
+    "cases/claude_code/reserved/recording.json": {
+      "bytes": 8041,
+      "sha256": "47ca442f08c4389582b6acdd74710ca551cab84a95c0ec49e823b7b28c6bdf9b"
+    },
+    "cases/claude_code/uncertain_write/case.json": {
+      "bytes": 1573,
+      "sha256": "111e7166e7daf75c5098910cea1b47eb61602977943aab402a2dea8a0778a8c6"
+    },
+    "cases/claude_code/uncertain_write/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "398f68e405785d3845558c53d266f70934592c59e5bf93d55db86ccf6a5127c7"
+    },
+    "cases/claude_code/uncertain_write/reader.json": {
+      "bytes": 869,
+      "sha256": "11f327f9caa3cedac9abb14b7e7213bf6e6201b7486c07be3f0fc4533fef0405"
+    },
+    "cases/claude_code/uncertain_write/recording.json": {
+      "bytes": 11087,
+      "sha256": "feadc4452ea6fa78839a96ceee557c0e83bb41dcc7b0f31bf638aa311fa5f523"
+    },
+    "cases/codex/idle/case.json": {
+      "bytes": 1237,
+      "sha256": "a91f1f4b1b4842c862d827b7648534aa014b20147f55ee37e8d6c26f2a2042a1"
+    },
+    "cases/codex/idle/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "0230459d7cdbcb17ad3c1a35a9b7c9052e260320a88cd4e9ed327fbca65afb03"
+    },
+    "cases/codex/idle/reader.json": {
+      "bytes": 920,
+      "sha256": "e5367d626688ebb2e5e1849b6ad7886ea20c404686549654932752f2ffce650f"
+    },
+    "cases/codex/idle/recording.json": {
+      "bytes": 2292,
+      "sha256": "9aff1ed3525409f62d7dc3bc1bc706bea8371503fea8716d159d0e2f889b105c"
+    },
+    "cases/codex/legacy_consumed/case.json": {
+      "bytes": 1064,
+      "sha256": "583c4438f7a6a3d396d7505d0538efa4ebcdb1bcf719db84aca8a44c1648b10b"
+    },
+    "cases/codex/legacy_consumed/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "8f97605c1e4029b47860d0c83621eb2303feee132f8496a5c4ddb7c6f2b00e4c"
+    },
+    "cases/codex/legacy_consumed/reader.json": {
+      "bytes": 918,
+      "sha256": "90471f9e0cfcbc6a073bcd2b2650f674970da0fa8ab20b6099104aeef8cf1a4f"
+    },
+    "cases/codex/legacy_consumed/recording.json": {
+      "bytes": 305,
+      "sha256": "e7dc0e1301a960a3ffef08a0fe387734364576cd4755ee136366427e69ca8766"
+    },
+    "cases/codex/reserved/case.json": {
+      "bytes": 1370,
+      "sha256": "94cff4860b3943364a6921db3a1be011767d02d70acdbeef88f0917f3191e554"
+    },
+    "cases/codex/reserved/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "974e398a43207a0194c81685a33a2fdf3e4714d6d1a11476c21b6a2c0f92cfbd"
+    },
+    "cases/codex/reserved/reader.json": {
+      "bytes": 1140,
+      "sha256": "16941d506d3d85845c6e4669c00005748c7545798c89c751e2200b23b46e9757"
+    },
+    "cases/codex/reserved/recording.json": {
+      "bytes": 4862,
+      "sha256": "f49b006c4f1b32a3c529ba9913378584cd530e688add6b011ff9ec4741dc1b4d"
+    },
+    "cases/codex/uncertain_write/case.json": {
+      "bytes": 1559,
+      "sha256": "828ddd2205ae35aea9631fdcf11b138fb839f2c50bea04c90313e1a7c10c5ef9"
+    },
+    "cases/codex/uncertain_write/reader.accounting.sqlite3": {
+      "bytes": 32768,
+      "sha256": "2de0db6ecd99de94c8b626c471c00bcff870aefc73426eed48c3c6694a0bc1e0"
+    },
+    "cases/codex/uncertain_write/reader.json": {
+      "bytes": 1005,
+      "sha256": "7c0a3817fce87b6b0c597cfee5d8ba0e32ccb315a3d1cdb6584c7a7b0c8642e9"
+    },
+    "cases/codex/uncertain_write/recording.json": {
+      "bytes": 7293,
+      "sha256": "3ac89b1c5365c39baf0e3acab4e32360c100d82e3b9b63338c47e14dac2f7077"
+    },
+    "generate.py": {
+      "bytes": 20800,
+      "sha256": "f8ad79902b314fdf99bd51f97c556ba6367ec2a473e90ba94dea84106c28890f"
+    },
+    "generation.json": {
+      "bytes": 602,
+      "sha256": "ba87ff1204dac85907d3a6390c2cf5b7da5ee2389fab4cd2550e2cc1c4617594"
+    },
+    "predecessor/GATES.json": {
+      "bytes": 8867,
+      "sha256": "5bb8e74f9ff045a65aaf53ae22dc529bcc76e9d58af52f6016b22315af892903"
+    },
+    "predecessor/claude-reader-v1.json": {
+      "bytes": 841,
+      "sha256": "a4403377b5e1271434a8fc222290be9dc156e727637c15a7968469f3e0e43aa6"
+    },
+    "predecessor/codex-reader-v2.json": {
+      "bytes": 897,
+      "sha256": "9f3c4254160df7842c93a18e820eb45387ff59cec8a7dd0338e06a35ee680f42"
+    },
+    "predecessor/generate.py": {
+      "bytes": 6865,
+      "sha256": "7adf28a101cf729214d3ba951a1e8b1af925f2793969def158ee4468f51f06fd"
+    },
+    "predecessor/manifest.json": {
+      "bytes": 2656,
+      "sha256": "649a90955bf43495ca0f107595468d3e4ee3e8181e654015b58ae7a7f21e755e"
+    },
+    "prior-sources.json": {
+      "bytes": 869,
+      "sha256": "e96c913306e8d1964cad5ca71e7368c274315dc1ed9a2f59c144cfebd419fa92"
+    },
+    "prior/assessment.py": {
+      "bytes": 15496,
+      "sha256": "6f21323967209e837654465189fb938e310bb21d6fdf15ca375635ecf342554d"
+    },
+    "prior/capture_source.py": {
+      "bytes": 5222,
+      "sha256": "5c3739a3c44f11a37ac96ccc04f83f254232e97d88ca5dd95ee9e7c833f505c4"
+    },
+    "prior/host_files.py": {
+      "bytes": 26055,
+      "sha256": "80bf1c4554d2425a7cd97ff4c5a0a04ccb1088413a8377668f9018751e33cc84"
+    },
+    "prior/librarian_policy.py": {
+      "bytes": 4894,
+      "sha256": "bc83e0b21a9b27ba086d465020a8e235358d051044305b0a4088d357750b4fab"
+    },
+    "prior/packet_accounting.py": {
+      "bytes": 13443,
+      "sha256": "93bb7632d9a1312ac39548dd4bf7e3d7c9f461cf2cefbf496fd2a343d9022127"
+    },
+    "prior/reader_worker.py": {
+      "bytes": 95441,
+      "sha256": "12988e801b2280f8cdcd7477ff76504b7c2f3460665015e999c5f511e154084f"
+    },
+    "prior/recording_jobs.py": {
+      "bytes": 142104,
+      "sha256": "61ace3b5da8de329da266c0e6aa16de68af9887c49c3ff54cf1af79a6f92eb5f"
+    },
+    "prior/rollout_primitives.py": {
+      "bytes": 2518,
+      "sha256": "41b0e90a33cb008e90b004a7ca72f2bf59d147657ce4b78f9566f9f322f7f319"
+    },
+    "probe.py": {
+      "bytes": 6579,
+      "sha256": "bfd0306378f5f708784f292dbb785d40af84f52110987b9e101b21d60cba7614"
+    },
+    "producer-modules.json": {
+      "bytes": 2490,
+      "sha256": "52191f5fad6d08d37154627e84b91663e299a002be3ade1df2575e32122e261f"
+    }
+  },
+  "schema": "mneme.synthetic-background-fixtures.v1",
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78"
+}

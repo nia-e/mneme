@@ -1,6 +1,7 @@
 """Shared disposable installer layout; not a runnable test suite."""
 from pathlib import Path
 import tempfile
+import copy
 import install
 from host_platform import executable_name
 
@@ -24,7 +25,7 @@ class InstallFixture:
         self.prefix = self.base / "runtime"
         self.sources = self.base / "sources"
         self.sources.mkdir()
-        for name in ("mnemed", "mneme-mcp", "codex", *install.PROGRAMS):
+        for name in ("mnemed", "mneme-mcp", "codex", "packet_accounting.py", *install.PROGRAMS):
             path = self.sources / name
             path.write_text("# fixture, never executed\n")
             path.chmod(0o700)
@@ -46,3 +47,32 @@ class InstallFixture:
     def async_plan(self, **options):
         return self.prepare(recall_mode="async", reader_model="gpt-6.1-sol",
                             reader_codex=self.native("codex"), **options)
+
+
+def retained_v38_plan(plan, revision=None):
+    """Project a synthetic plan onto the genuine 38--45 payload inventory.
+
+    The retired accounting file is a test input, never a new installed helper.
+    Revision-specific command/config fields remain the caller's responsibility.
+    """
+    result = copy.deepcopy(plan)
+    if revision is not None:
+        result["config_revision"] = revision
+    if result["config_revision"] not in range(38, 46):
+        raise ValueError("retained V38 inventory requires revision 38 through 45")
+    current = {row["destination"]: row for row in result["files"]}
+    program_root = Path(current["lib/hooks.py"]["source"]).parent
+    retired = program_root / "packet_accounting.py"
+    rows = []
+    for name, executable in install.V38_DESTINATIONS:
+        destination = name + ".exe" if executable and install.plan_platform(result) == "windows" else name
+        row = current.get(destination)
+        if row is None:
+            if name != "lib/packet_accounting.py":
+                raise ValueError("unexpected absent historical installer payload")
+            row = {"source": str(retired), "destination": destination,
+                   "sha256": install.digest(retired.read_bytes()), "executable": False}
+        rows.append(dict(row))
+    result["files"] = rows
+    result["plan_sha256"] = install.plan_hash(result)
+    return result

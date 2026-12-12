@@ -1,0 +1,53 @@
+{
+  "accounting_schema": "mneme.packet-accounting.v1",
+  "aggregate_usage": {
+    "attempts": 4,
+    "cached_input_tokens": null,
+    "input_tokens": 960000,
+    "output_tokens": 75000,
+    "reasoning_output_tokens": null,
+    "unknown_usage": true
+  },
+  "calls": [
+    [
+      "late-unknown-call",
+      "settled"
+    ],
+    [
+      "recording:0bf574f7bc91882e584ea598e92958239cf252dcd7d4654c34542786d08ef6e8",
+      "settled"
+    ],
+    [
+      "recording:e7fc0fe560f97462a5ff819e5297d965a90f85207ce9abac7048f72dafbfda73",
+      "settled"
+    ],
+    [
+      "recording:e7ffcd4095c9cb3fe7a5f950261fa792de7675ebe6510f5e890689cd08bdf546",
+      "settled"
+    ]
+  ],
+  "case": "uncertain_write",
+  "completed_turns": [
+    "completed"
+  ],
+  "environmental_substitutions": [
+    "virtual source paths and device/inode before lifecycle admission",
+    "fixed clock, boot witness and random tokens",
+    "synthetic service bytes",
+    "actual prior observers over synthetic transcripts",
+    "fake assessment and native SAVE receipts",
+    "activity sink disabled; no owner, provider, enrolled config or user transcript"
+  ],
+  "genuine_predecessor_import": false,
+  "host": "claude_code",
+  "job_phases": {
+    "unresolved": "unresolved",
+    "write-intent": "write_intent"
+  },
+  "json_mirror_differs": true,
+  "reader_schema": "mneme.claude-reader.state.v2",
+  "recording_schema": "mneme.claude-recording.state.v2",
+  "session": "background-fixture-claude_code-uncertain_write",
+  "source_commit": "be3fd1240eaade609a1e97078d7288fc9df31a78",
+  "sqlite_version": "3.53.4"
+}

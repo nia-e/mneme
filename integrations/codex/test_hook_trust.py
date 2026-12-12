@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 import hook_trust as trust
 import install
+from install_test_support import retained_v38_plan
 import host_files
 import host_platform
 from host_platform import executable_name
@@ -104,12 +105,14 @@ class HookTrustTests(unittest.TestCase):
         if revision is not None:
             plan["config_revision"] = revision
             plan["python"] = sys.executable
+            plan = retained_v38_plan(plan)
             plan["plan_sha256"] = install.plan_hash(plan)
         install.apply(plan)
         self.service = self.prefix / "config/service.json"
-        reviewed = trust.reviewed_definitions(self.root, self.service)
-        for hook, signature in zip(self.client.hooks, reviewed.signatures):
-            hook["command"] = signature[1]
+        if revision is None:
+            reviewed = trust.reviewed_definitions(self.root, self.service)
+            for hook, signature in zip(self.client.hooks, reviewed.signatures):
+                hook["command"] = signature[1]
         return owner_path
 
     def test_dynamic_interpreter_receipt_survives_runtime_path_change(self):
@@ -132,11 +135,16 @@ class HookTrustTests(unittest.TestCase):
         plan = install.prepare(root, prefix, self.binaries / executable_name("mnemed"),
             self.binaries / executable_name("mneme-mcp"), 19872)
         plan.update(config_revision=38, python=sys.executable)
+        plan = retained_v38_plan(plan)
         plan["plan_sha256"] = install.plan_hash(plan)
         install.apply(plan)
         service = prefix / "config/service.json"
-        reviewed = trust.reviewed_definitions(root, service)
-        self.assertIn(sys.executable, reviewed.signatures[0][1])
+        definitions = json.loads((root / ".codex/hooks.json").read_text())
+        self.assertIn(sys.executable, definitions["hooks"]["SessionStart"][0]["hooks"][0]["command"])
+        # Retained receipts preserve exact old commands and recovery, not
+        # permission to freshly trust an incomplete current helper inventory.
+        with self.assertRaisesRegex(trust.TrustError, "installed_runtime_changed"):
+            trust.reviewed_definitions(root, service)
         with patch.object(sys, "executable", str(self.base / "another-python")), \
              self.assertRaisesRegex(trust.TrustError, "receipt_scope_or_interpreter_changed"):
             trust.reviewed_definitions(root, service)
@@ -149,10 +157,40 @@ class HookTrustTests(unittest.TestCase):
         argv = [sys.executable, str(self.prefix / "lib/hooks.py"), "--config", str(self.prefix / "config/hooks.json")]
         expected = host_platform.hook_command(argv, windows=install.plan_platform(plan) == "windows")
         self.assertEqual(install.planned_hook_handlers(plan)["SessionStart"][0]["hooks"][0]["command"], expected)
-        trust.reviewed_definitions(self.root, self.service)
+        definitions = json.loads((self.root / ".codex/hooks.json").read_text())
+        self.assertEqual(definitions["hooks"]["SessionStart"][0]["hooks"][0]["command"], expected)
+        with self.assertRaisesRegex(trust.TrustError, "installed_runtime_changed"):
+            trust.reviewed_definitions(self.root, self.service)
         with patch.object(sys, "executable", str(self.base / "another-python")), \
              self.assertRaisesRegex(trust.TrustError, "receipt_scope_or_interpreter_changed"):
             trust.reviewed_definitions(self.root, self.service)
+
+    def test_retained_inventory_cannot_trust_unlisted_current_helper(self):
+        self.install_existing_owner(revision=39)
+        retired = self.prefix / "lib/packet_accounting.py"
+        self.assertTrue(retired.is_file())
+        self.assertFalse(list((self.prefix / "lib").glob("background_*.py")))
+        # Current helper code may import this file. Checking only the old
+        # receipt's rows would leave that imported code outside review.
+        (self.prefix / "lib/background_config.py").write_text("raise RuntimeError('unreviewed helper')\n")
+        self.assertEqual(self.run_trust()["reason"], "installed_runtime_changed")
+        self.assertFalse(self.client.calls)
+        self.assertFalse(self.writes())
+
+    def test_current_background_helper_cannot_be_omitted_before_trust(self):
+        for name in ("background_state.py", "background_policy.py", "background_adopt.py", "background_config.py"):
+            with self.subTest(helper=name):
+                path = self.prefix / "lib" / name
+                before = path.read_bytes()
+                mode = path.stat().st_mode & 0o777
+                path.unlink()
+                try:
+                    self.assertEqual(self.run_trust()["reason"], "installed_runtime_changed")
+                    self.assertFalse(self.client.calls)
+                    self.assertFalse(self.writes())
+                finally:
+                    path.write_bytes(before)
+                    path.chmod(mode)
 
     def test_windows_encoded_background_is_installed_and_trusted_as_exact_full_argv(self):
         # Exercise the Windows renderer on every host, while retaining real

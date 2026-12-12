@@ -72,6 +72,14 @@ class WorkshopTargetTests(unittest.TestCase):
                 raise AssertionError(name)
         return Client()
 
+    def frozen_job(self, payload):
+        """Current known-unsent effect, with its actual checked owner contract."""
+        return {"phase": "frozen", "config_sha256": recording_jobs._config_digest(self.config),
+                "job_contract": recording_jobs._legacy_frozen_contract(self.config,
+                    destination="project", db_id=DB, input_db_id=DB, has_inputs=False),
+                "db_id": DB, "db_alias": "user", "store_target": self.policy.canonical(),
+                "proposal_kind": "lesson", "payload": payload}
+
     def test_prepare_default_reader_keeps_symbolic_choice(self):
         with patch('shutil.which', side_effect=AssertionError('reader resolved during preparation')):
             prepared = workshop_config.prepare(workspace_root=self.root, state_dir=self.root / 'new-state',
@@ -141,18 +149,21 @@ class WorkshopTargetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.policy.catalog_identity(original * 2)
 
-    def test_config_drift_discards_user_pool_and_fences_old_jobs(self):
+    def test_mid_read_drift_discards_pool_but_formatting_preserves_semantic_job_identity(self):
         before = recording_jobs._config_digest(self.config)
+        legacy = recording_jobs._legacy_config_digest(self.config)
         client = self.client(drift=lambda: self.service.write_text(self.service.read_text() + "\n"))
         with patch("hook_recall.McpClient", return_value=client):
             result = hook_recall.collect_reader(self.service, "Recall our shared decision", self.root,
                                                store_target=self.policy)
         self.assertEqual(result["outcome"], "unavailable")
         self.assertEqual(result["cards"], [])
-        self.assertNotEqual(before, recording_jobs._config_digest(self.config))
-        changed = copy.deepcopy(self.config)
+        self.assertEqual(before, recording_jobs._config_digest(self.config))
+        self.assertNotEqual(legacy, recording_jobs._legacy_config_digest(self.config))
+        changed = copy.deepcopy(self.prepared["hook_config"])
         changed["store_target"]["db_id"] = OTHER
-        self.assertNotEqual(recording_jobs._config_digest(self.config), recording_jobs._config_digest(changed))
+        self.hook.write_text(json.dumps(changed))
+        self.assertNotEqual(before, recording_jobs._config_digest(hooks._config(self.hook)))
 
     def test_isolated_and_nested_projects_denied_before_client_or_worker(self):
         nested = self.root / "nested"
@@ -171,10 +182,8 @@ class WorkshopTargetTests(unittest.TestCase):
             client.assert_not_called()
 
     def test_user_verified_save_and_maintenance_keep_target_and_receipt_alias(self):
-        job = {"config_sha256": recording_jobs._config_digest(self.config), "db_id": DB,
-               "db_alias": "user", "store_target": self.policy.canonical(), "proposal_kind": "lesson",
-               "payload": {"summary": "A shared preference", "body": "Attributed choice",
-                           "source": {"namespace": "fixture", "key": "1"}}}
+        job = self.frozen_job({"summary": "A shared preference", "body": "Attributed choice",
+                               "source": {"namespace": "fixture", "key": "1"}})
         client = Mock()
         client.call_tool.return_value = self.catalog
         client.save_verified.return_value = {"db": "user", "db_id": DB, "id": NODE, "readback_status": "verified"}
@@ -183,7 +192,8 @@ class WorkshopTargetTests(unittest.TestCase):
             receipt = recording_jobs._native_write(self.config, job, 2)
             self.assertEqual(receipt["db"], "user")
             client.save_verified.assert_called_once_with("user", {**job["payload"], "kind": "note"}, expected_db_id=DB)
-            recording_jobs._native_maintenance(self.config, job, {"payload": {"action": "observe"}}, 2)
+            recording_jobs._native_maintenance(self.config, job,
+                {"status": "pending", "payload": {"action": "observe"}}, 2)
             client.concern_checked.assert_called_once_with("user", {"action": "observe"}, expected_db_id=DB)
         job["db_id"] = OTHER
         client.reset_mock()
@@ -192,7 +202,7 @@ class WorkshopTargetTests(unittest.TestCase):
         client.save_verified.assert_not_called()
         job["db_id"] = DB
         job["db_alias"] = "project"
-        with patch("mcp_client.McpClient") as factory, self.assertRaisesRegex(ValueError, "frozen_store_target_changed"):
+        with patch("mcp_client.McpClient") as factory, self.assertRaisesRegex(ValueError, "background_destination_changed"):
             recording_jobs._native_write(self.config, job, 2)
         factory.assert_not_called()
 
@@ -217,10 +227,8 @@ class WorkshopTargetTests(unittest.TestCase):
         self.assertTrue(context.routing_enabled)
 
     def test_native_child_startup_has_write_allowance_not_catalog_timeout(self):
-        job = {"config_sha256": recording_jobs._config_digest(self.config), "db_id": DB,
-               "db_alias": "user", "store_target": self.policy.canonical(), "proposal_kind": "lesson",
-               "payload": {"summary": "Fixture only", "body": "Not personal memory",
-                           "source": {"namespace": "fixture", "key": "timeout"}}}
+        job = self.frozen_job({"summary": "Fixture only", "body": "Not personal memory",
+                               "source": {"namespace": "fixture", "key": "timeout"}})
         for operation in ("save", "maintenance"):
             with self.subTest(operation=operation):
                 client = Mock()
@@ -239,7 +247,8 @@ class WorkshopTargetTests(unittest.TestCase):
                     if operation == "save":
                         recording_jobs._native_write(self.config, job, 10)
                     else:
-                        recording_jobs._native_maintenance(self.config, job, {"payload": {}}, 10)
+                        recording_jobs._native_maintenance(self.config, job,
+                            {"status": "pending", "payload": {"action": "observe"}}, 10)
                 self.assertEqual(factory.call_args.kwargs["timeout"], 9)
                 self.assertEqual(phases, [("startup", 9), ("catalog", 2), ("write", 7)])
                 client.close.assert_called_once()
@@ -259,27 +268,35 @@ class WorkshopTargetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workshop_policy({**config, "store_target": {**config["store_target"], "database_path": str(self.store)}})
 
-    def test_target_rebind_does_not_replenish_paid_reader_accounting(self):
+    def test_target_rebind_preserves_observed_usage_and_unsettled_attempt(self):
         event = {"session_id": "fixture", "turn_id": "turn", "prompt": "Recall our shared decision"}
         reader_worker.notice(self.config, event, True)
         def paid_original_identity(data):
-            accounting = data["_accounting"]
+            accounting = data["_store"]
             packet = reader_worker._packet(data, data["active"])
             for index in range(3):
                 call = f"fixture-original-identity-{index}"
-                self.assertTrue(accounting.reserve(packet, call, {"paid": "identity"}, reader_worker.resolve(self.config)))
+                self.assertTrue(accounting.reserve(packet, call, {"paid": "identity"}))
                 if index < 2:
                     self.assertTrue(accounting.settle(call, {"provider_attempt": index == 0,
                         "usage": {"input_tokens": 11, "output_tokens": 2}}))
             return None, True
         ok, _ = reader_worker._state(self.config, "fixture", paid_original_identity)
         self.assertTrue(ok)
-        path, _ = reader_worker._paths(self.config, "fixture")
-        self.config["store_target"]["db_id"] = OTHER
+        updated = copy.deepcopy(self.prepared["hook_config"])
+        updated["store_target"]["db_id"] = OTHER
+        self.hook.write_text(json.dumps(updated))
+        self.config = hooks._config(self.hook)
         reader_worker.notice(self.config, {**event, "turn_id": "later"}, True)
-        data = json.loads(path.read_text())
+        from background_state import inspect_session
+        with inspect_session(self.config, "fixture") as store:
+            data = store.load_reader()
+            store.mirror(data)
         self.assertEqual((data["attempts"], data["input_tokens"], data["output_tokens"]), (3, 11, 2))
         self.assertEqual(data["reservation"], {"paid": "identity"})
+        self.assertEqual(data["reservation_call_id"], "fixture-original-identity-2")
+        self.assertEqual(data["config_pin"], reader_worker._config_current(self.config))
+        self.assertEqual(data["active"]["turn"], "later")
 
     def test_unsupported_session_cannot_gain_new_reader_or_recording_ledger(self):
         # Known project/workshop v1 promotion and untouched paid ledgers are

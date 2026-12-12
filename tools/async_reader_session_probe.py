@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "integrations/codex"))
 sys.path.insert(0, str(ROOT / "tools"))
 import install  # noqa: E402
+import background_state  # noqa: E402
+import host_process  # noqa: E402
+from librarian_policy import MODEL  # noqa: E402
 from reflexive_shadow_smoke import cli, free_port, logical_cozo  # noqa: E402
 
 # Resolve the installed executable without assuming a user's home or package
@@ -46,6 +49,104 @@ def hook_command(root: Path, event: str) -> str:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def reader_snapshot(config: dict, session: str) -> dict:
+    """Read the named session, not a legacy JSON marker or a guessed first file."""
+    state = background_state.read_reader(config, session, lock_timeout=.5)
+    if state is None:
+        raise RuntimeError("background session has no reader control")
+    return state
+
+
+def cleanup_reader_workers(config: dict, *, timeout: float = 3.0) -> dict:
+    """Stop only identity-checked workers in this disposable configuration.
+
+    Unknown/legacy state is a coverage failure, never an empty worker inventory.
+    A PID alone is not authority to signal a process. This reports worker process
+    cleanup, not the absence of independently escaped descendant processes.
+    """
+    import reader_worker
+
+    problems = []
+
+    def snapshot(*, require_ended=False):
+        inventory = background_state.inventory(config, limit=256)
+        if not inventory["complete"]:
+            problems.append("background inventory incomplete")
+        workers, sessions = {}, set()
+        for row in inventory["sessions"]:
+            session = row.get("session")
+            if row.get("state") != "current" or not isinstance(session, str):
+                problems.append("background state is " + str(row.get("state", "unknown")))
+                continue
+            sessions.add(session)
+            state = row.get("reader")
+            if state is None:
+                continue  # A recording-only session has no reader worker witness.
+            if not isinstance(state, dict):
+                problems.append("invalid reader snapshot")
+                continue
+            if require_ended and state.get("ended") is not True:
+                problems.append("background session end was not verified")
+            pid, identity = state.get("worker_pid"), state.get("worker_identity")
+            if pid is None and identity is None:
+                continue
+            if type(pid) is not int or pid <= 0 or not isinstance(identity, dict) or identity.get("pid") != pid:
+                problems.append("worker identity unavailable")
+                continue
+            if pid in workers and workers[pid] != identity:
+                problems.append("conflicting worker identities")
+                continue
+            workers[pid] = identity
+        return sessions, workers
+
+    sessions, workers = snapshot()
+    for session in sorted(sessions):
+        reader_worker.end_session(config, session)
+    # A spawn may have happened before its PID transaction became visible to
+    # the initial read. Ending the session waits on that writer; refresh only
+    # afterward, and verify the end actually committed rather than assuming it.
+    refreshed_sessions, refreshed_workers = snapshot(require_ended=True)
+    if refreshed_sessions != sessions:
+        problems.append("background session inventory changed during cleanup")
+    for pid, identity in refreshed_workers.items():
+        if pid in workers and workers[pid] != identity:
+            problems.append("conflicting worker identities")
+        else:
+            workers[pid] = identity
+    deadline = time.monotonic() + timeout
+    # Normal fixture workers finish promptly after SessionEnd. Keep a short
+    # bounded grace period before identity-checked termination of the worker.
+    time.sleep(min(.2, max(0, deadline - time.monotonic())))
+    signalled = 0
+    for pid, identity in workers.items():
+        if host_process.process_alive(pid) is False:
+            continue
+        if host_process.process_identity(pid) != identity:
+            problems.append("worker identity changed")
+            continue
+        if host_process.terminate_verified(pid, identity):
+            signalled += 1
+        elif host_process.process_alive(pid) is not False:
+            problems.append("worker termination was not verified")
+    remaining = set(workers)
+    while remaining and time.monotonic() < deadline:
+        remaining = {pid for pid in remaining if host_process.process_alive(pid) is not False}
+        if remaining:
+            time.sleep(.02)
+    final_sessions, final_workers = snapshot(require_ended=True)
+    if final_sessions != refreshed_sessions:
+        problems.append("background session inventory changed during cleanup")
+    # Do not call the initial PID set a complete cleanup if another committed
+    # worker appeared during termination, even when the original workers exited.
+    remaining.update(pid for pid in final_workers if host_process.process_alive(pid) is not False)
+    if remaining:
+        problems.append("background workers still present")
+    if problems:
+        raise RuntimeError("disposable background cleanup incomplete: " + "; ".join(dict.fromkeys(problems)))
+    return {"complete": True, "sessions": len(sessions), "workers": len(workers),
+            "identity_checked_signals": signalled}
 
 
 def hook_main(root: Path, event_name: str) -> None:
@@ -166,11 +267,13 @@ def fixture_main(output: Path = OUT) -> None:
             raise SystemExit(1)
 
 
-def fake_reader(path: Path, trace: Path) -> None:
+def fake_reader(path: Path, trace: Path, *, current: bool = False) -> None:
     """Pinned fake app-server: selects first native ID, no provider or key read."""
     source = '''#!%s
 import hashlib, json, os, pathlib, sys
 trace = pathlib.Path(%r)
+model = %r
+current = %r
 def emit(row):
     print(json.dumps(row, separators=(",", ":")), flush=True)
 for raw in sys.stdin:
@@ -186,7 +289,7 @@ for raw in sys.stdin:
     if method == "initialize":
         emit({"id": ident, "result": {}})
     elif method == "thread/start":
-        emit({"id": ident, "result": {"thread": {"id": "fake-thread", "ephemeral": True}, "model": "gpt-5.6-sol", "approvalPolicy": "never", "instructionSources": []}})
+        emit({"id": ident, "result": {"thread": {"id": "fake-thread", "ephemeral": True}, "model": model, "approvalPolicy": "never", "instructionSources": []}})
     elif method == "turn/start":
         prompt = params["input"][0]["text"]
         payload = json.loads(prompt.split("PAYLOAD:\\n", 1)[1])
@@ -194,13 +297,14 @@ for raw in sys.stdin:
         with trace.open("a") as out:
             out.write(json.dumps({"method": method, "pid": os.getpid(), "selected_id": card["id"], "card_count": len(payload["cards"]), "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest()}) + "\\n")
         emit({"id": ident, "result": {"turn": {"id": "fake-reader-turn"}}})
+        attribution = {"threadId": "fake-thread", "turnId": "fake-reader-turn"} if current else {}
         usage = {"inputTokens": 100, "cachedInputTokens": 0, "cacheWriteInputTokens": 0, "outputTokens": 10, "reasoningOutputTokens": 0, "totalTokens": 110}
-        emit({"method": "thread/tokenUsage/updated", "params": {"turnId": "fake-reader-turn", "tokenUsage": {"last": usage, "total": usage}}})
-        emit({"method": "item/completed", "params": {"item": {"type": "agentMessage", "text": json.dumps({"selected_ids": [card["id"]]})}}})
-        emit({"method": "turn/completed", "params": {"turn": {"id": "fake-reader-turn", "status": "completed"}}})
+        emit({"method": "thread/tokenUsage/updated", "params": {**attribution, "turnId": "fake-reader-turn", "tokenUsage": {"last": usage, "total": usage}}})
+        emit({"method": "item/completed", "params": {**attribution, "item": {"type": "agentMessage", "text": json.dumps({"selected_ids": [card["id"]]})}}})
+        emit({"method": "turn/completed", "params": {**attribution, "turn": {"id": "fake-reader-turn", "status": "completed"}}})
     else:
         emit({"id": ident, "error": {"code": -32601, "message": "unsupported"}})
-''' % (PYTHON, str(trace))
+''' % (PYTHON, str(trace), MODEL if current else 'gpt-5.6-sol', current)
     path.write_text(source, encoding="utf-8")
     path.chmod(0o700)
 
@@ -239,10 +343,10 @@ def bundle_main(*, preflight: bool = False, current: bool = False,
         before = logical_cozo(project / ".mneme/codex-memory.db")
         reader = root / "fake-app-server"
         trace = root / "reader-trace.jsonl"
-        fake_reader(reader, trace)
+        fake_reader(reader, trace, current=current)
         prefix = root / "private-prefix"
         plan = install.prepare(project, prefix, BIN / "mnemed", BIN / "mneme-mcp",
-                               free_port(), recall_mode="async", reader_model="gpt-5.6-sol",
+                               free_port(), recall_mode="async", reader_model=MODEL if current else "gpt-5.6-sol",
                                reader_codex=reader)
         install.apply(plan)
         hook_file = project / ".codex/hooks.json"
@@ -257,12 +361,16 @@ def bundle_main(*, preflight: bool = False, current: bool = False,
         service_cfg = prefix / "config/service.json"
         service = prefix / "lib/service.py"
         running = False
+        background_cleaned = False
+        cleanup_config = None
         try:
             start_service = subprocess.run([str(PYTHON), str(service), "--config", str(service_cfg), "start"],
                                            cwd=project, env=env, capture_output=True, text=True, timeout=30)
             if start_service.returncode != 0:
                 raise RuntimeError("disposable service failed to start: " + start_service.stderr[-300:])
             running = True
+            import hooks
+            cleanup_config = hooks._config(prefix / "config/hooks.json")
             if preflight:
                 cue = "Current task: Investigate archive gate keeper phrase and decide whether to open it."
                 # Execute from the copied bundle path, not the mutable source
@@ -353,6 +461,8 @@ print(json.dumps({'pool_outcome': pool.get('outcome'), 'pool_card_ids': [c.get('
                                      "store_lease_reopen": isinstance(lease_reopen, dict),
                                      "fake_reader_process_gone": fake_process_gone,
                                      "logical_kv_equal": before == after}}
+                check["cleanup"]["background_workers"] = cleanup_reader_workers(cleanup_config)
+                background_cleaned = True
                 with output.open("x", encoding="utf-8") as stream:
                     stream.write(json.dumps(check, indent=2) + "\n")
                 print(json.dumps({"output": str(output), "selected": selected.get("selected_ids"),
@@ -397,9 +507,16 @@ print(json.dumps({'pool_outcome': pool.get('outcome'), 'pool_card_ids': [c.get('
                 row["item"].get("type") == "agent_message"))
             actual_answer = answer.read_text().strip() if answer.exists() else None
             reader_rows = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
-            state_dir = project / ".mneme/codex-hook-state/reader"
-            state_paths = [p for p in state_dir.glob("*.json") if p.is_file()] if state_dir.exists() else []
-            state = json.loads(state_paths[0].read_text()) if len(state_paths) == 1 else None
+            thread_ids = {row["thread_id"] for row in events
+                          if row.get("type") == "thread.started" and isinstance(row.get("thread_id"), str)}
+            state, state_error = None, None
+            if len(thread_ids) != 1:
+                state_error = "actor did not identify exactly one session"
+            else:
+                try:
+                    state = reader_snapshot(cleanup_config, next(iter(thread_ids)))
+                except (OSError, ValueError, RuntimeError) as error:
+                    state_error = str(error)[:300]
             after = logical_cozo(project / ".mneme/codex-memory.db")
             passed = (process.returncode == 0 and files_match and gate in
                       [row.get("selected_id") for row in reader_rows] and
@@ -428,6 +545,7 @@ print(json.dumps({'pool_outcome': pool.get('outcome'), 'pool_card_ids': [c.get('
                       "nonce_in_agent_message_after_tool": nonce_after_tool,
                       "answer": actual_answer, "nonce_seen_in_answer": NONCE in (actual_answer or ""),
                       "reader_rows": reader_rows, "fixture_card_id": gate,
+                      "reader_state_error": state_error,
                       "reader_state": {k: state.get(k) for k in ("attempts", "input_tokens", "output_tokens",
                                                                   "unknown_usage", "emitted")}
                           | {"active": {k: state["active"].get(k) for k in ("turn", "request", "epoch", "closed")}
@@ -438,6 +556,8 @@ print(json.dumps({'pool_outcome': pool.get('outcome'), 'pool_card_ids': [c.get('
                       "persistent_kv": {"before": before, "after": after, "equal": before == after},
                       "actor_error_count": sum(r.get("item", {}).get("type") == "error" for r in events
                                                if isinstance(r.get("item"), dict))}
+            report["background_cleanup"] = cleanup_reader_workers(cleanup_config)
+            background_cleaned = True
             with output.open("x", encoding="utf-8") as stream:
                 stream.write(json.dumps(report, indent=2) + "\n")
             print(json.dumps({"status": report["status"], "output": str(output),
@@ -446,34 +566,24 @@ print(json.dumps({'pool_outcome': pool.get('outcome'), 'pool_card_ids': [c.get('
             if not passed:
                 raise SystemExit(1)
         finally:
-            # Ephemeral Codex sessions need not fire SessionEnd immediately.
-            # Ask every disposable worker to shut down, then enforce cleanup.
-            state_dir = project / ".mneme/codex-hook-state/reader"
-            if state_dir.exists():
-                import reader_worker
-                import hooks
-                config = hooks._config(prefix / "config/hooks.json")
-                thread_id = next((r.get("thread_id") for r in locals().get("events", [])
-                                  if r.get("type") == "thread.started"), None)
-                if isinstance(thread_id, str):
-                    reader_worker.end_session(config, thread_id)
-                pids = []
-                for path in state_dir.glob("*.json"):
-                    try:
-                        pid = json.loads(path.read_text()).get("worker_pid")
-                        if isinstance(pid, int) and pid > 0:
-                            pids.append(pid)
-                    except (ValueError, OSError):
-                        pass
-                time.sleep(0.2)
-                for pid in pids:
-                    try:
-                        os.killpg(pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-            if running:
-                subprocess.run([str(PYTHON), str(service), "--config", str(service_cfg), "stop"],
-                               cwd=project, env=env, capture_output=True, timeout=30)
+            # Do not hide unsupported state or signal a PID without its witness.
+            # Owner cleanup still runs if background-state inspection fails.
+            cleanup_error = None
+            if cleanup_config is not None and not background_cleaned:
+                try:
+                    cleanup_reader_workers(cleanup_config)
+                except Exception as error:
+                    cleanup_error = error
+            try:
+                if running:
+                    stopped = subprocess.run([str(PYTHON), str(service), "--config", str(service_cfg), "stop"],
+                                             cwd=project, env=env, capture_output=True, timeout=30)
+                    if stopped.returncode != 0:
+                        raise RuntimeError("disposable service cleanup failed")
+            finally:
+                if cleanup_error is not None:
+                    raise cleanup_error
+
 
 
 def main(argv: list[str] | None = None) -> None:

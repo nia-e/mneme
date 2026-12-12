@@ -111,6 +111,26 @@ Resource accounting must include physical backend work and repeated calls, not
 just returned nodes. The [memory-model reference](memory-model.md)
 records public bounds; a task-wide context lease is not implemented.
 
+## Background session state
+
+The background worker's durable contract is its work, not its software edition.
+One per-session SQLite store owns reader control, source cursors, queued recording
+jobs, call claims and replay/finality identities. Recording phase changes and
+provider claims share a transaction; provider and owner I/O happens outside it.
+Uncertain writes retain their original requests and are not automatically replayed.
+Optional usage and diagnostic history do not admit or disable work.
+
+The serialized format and payload versions evolve independently of Mneme releases.
+Compatible writers preserve unknown optional fields and update known records;
+unrecognized critical records remain untouched and unexecuted. Exact native
+selection snapshots are short-lived execution proofs, not session identities.
+Foreground rebinding may refresh those proofs without rewriting a job's historical
+evidence; the relevant owner, permission and policy still govern each effect.
+
+Existing split state is adopted explicitly with exact preimages and old-writer
+fences. Normal opens do not guess that missing, unknown or interrupted state is
+empty. See the [operator contract](../integrations/codex/README.md#background-state-and-upgrades).
+
 ## TODO: move shared hook machinery into Rust
 
 Deferred, not implemented (2026-10-25). Python currently hosts more than harness
@@ -127,8 +147,8 @@ once or duplicating policy in a new frontend.
 - **Then:** migrate shared reader/recorder lifecycle and accounting as one owned
   responsibility, leaving host event/transcript codecs as thin adapters. Inventory
   current installations first; preserve job identities, replay receipts, pending
-  work, packet budgets and uncertain-usage state. Replacing executable tooling
-  must not reset or refill them. Validate interruption, restart and recovery before
+  work and uncertain-write state. Replacing executable tooling
+  must not reset them or introduce spending-policy gates. Validate interruption, restart and recovery before
   retiring the Python implementation or any required old-format readers.
 
 Until then, default interpreter/tool selection should remain dynamic through

@@ -5,6 +5,9 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
+import subprocess
+import sys
 from pathlib import Path
 import shlex
 import tempfile
@@ -64,6 +67,103 @@ class ProbeCliTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "refusing to overwrite"):
                     probe.bundle_main(output=receipt)
             self.assertEqual(receipt.read_text(), "retained\n")
+
+    def test_reader_snapshot_uses_named_read_only_api(self):
+        config = {"state_dir": "/disposable"}
+        value = {"emitted": [["node", "fingerprint"]]}
+        with patch.object(probe.background_state, "read_reader", return_value=value) as read:
+            self.assertIs(probe.reader_snapshot(config, "exact-session"), value)
+        read.assert_called_once_with(config, "exact-session", lock_timeout=.5)
+        with patch.object(probe.background_state, "read_reader", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "no reader control"):
+                probe.reader_snapshot(config, "exact-session")
+
+    def test_cleanup_unknown_or_partial_inventory_is_not_empty(self):
+        for inventory in ({"sessions": [], "complete": False},
+                          {"sessions": [{"state": "legacy", "session": None}], "complete": True}):
+            with self.subTest(inventory=inventory), patch.object(probe.background_state, "inventory", return_value=inventory), \
+                    patch.object(probe.host_process, "terminate_verified") as terminate, \
+                    patch("reader_worker.end_session") as end, patch.object(probe.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "cleanup incomplete"):
+                    probe.cleanup_reader_workers({}, timeout=.01)
+                terminate.assert_not_called()
+                end.assert_not_called()
+
+    def test_cleanup_never_signals_an_unwitnessed_or_reused_pid(self):
+        identity = {"pid": 123, "start": "old"}
+        for stored, actual in ((None, identity), (identity, {"pid": 123, "start": "new"})):
+            row = {"state": "current", "session": "s", "reader": {"worker_pid": 123, "worker_identity": stored, "ended": True}}
+            with self.subTest(stored=stored), patch.object(probe.background_state, "inventory", return_value={"sessions": [row], "complete": True}), \
+                    patch.object(probe.host_process, "process_alive", return_value=True), \
+                    patch.object(probe.host_process, "process_identity", return_value=actual), \
+                    patch.object(probe.host_process, "terminate_verified") as terminate, \
+                    patch("reader_worker.end_session"), patch.object(probe.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "cleanup incomplete"):
+                    probe.cleanup_reader_workers({}, timeout=.001)
+                terminate.assert_not_called()
+
+    def test_cleanup_signals_only_matching_worker_then_verifies_exit(self):
+        identity = {"pid": 123, "start": "old"}
+        row = {"state": "current", "session": "s", "reader": {"worker_pid": 123, "worker_identity": identity, "ended": True}}
+        with patch.object(probe.background_state, "inventory", return_value={"sessions": [row], "complete": True}), \
+                patch.object(probe.host_process, "process_alive", side_effect=[True, False, False]), \
+                patch.object(probe.host_process, "process_identity", return_value=identity), \
+                patch.object(probe.host_process, "terminate_verified", return_value=True) as terminate, \
+                patch("reader_worker.end_session") as end, patch.object(probe.time, "sleep"):
+            result = probe.cleanup_reader_workers({})
+        end.assert_called_once_with({}, "s")
+        terminate.assert_called_once_with(123, identity)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["identity_checked_signals"], 1)
+
+    def test_cleanup_catches_worker_committed_while_ending_session(self):
+        identity = {"pid": 123, "start": "late"}
+        empty = {"state": "current", "session": "s",
+                 "reader": {"worker_pid": None, "worker_identity": None, "ended": False}}
+        late = {**empty, "reader": {"worker_pid": 123, "worker_identity": identity, "ended": True}}
+        ended = {**empty, "reader": {**empty["reader"], "ended": True}}
+        inventories = [{"sessions": [row], "complete": True} for row in (empty, late, ended)]
+        with patch.object(probe.background_state, "inventory", side_effect=inventories), \
+                patch.object(probe.host_process, "process_alive", side_effect=[True, False]), \
+                patch.object(probe.host_process, "process_identity", return_value=identity), \
+                patch.object(probe.host_process, "terminate_verified", return_value=True) as terminate, \
+                patch("reader_worker.end_session") as end, patch.object(probe.time, "sleep"):
+            result = probe.cleanup_reader_workers({})
+        end.assert_called_once_with({}, "s")
+        terminate.assert_called_once_with(123, identity)
+        self.assertEqual(result["workers"], 1)
+
+    def test_cleanup_refuses_uncommitted_end_or_worker_after_termination(self):
+        empty = {"state": "current", "session": "s", "reader":
+                 {"worker_pid": None, "worker_identity": None, "ended": True}}
+        for last in ({**empty, "reader": {**empty["reader"], "ended": False}},
+                     {**empty, "reader": {"worker_pid": 321, "worker_identity": {"pid": 321}, "ended": True}}):
+            inventories = [{"sessions": [row], "complete": True} for row in (empty, empty, last)]
+            with self.subTest(last=last), patch.object(probe.background_state, "inventory", side_effect=inventories), \
+                    patch.object(probe.host_process, "process_alive", return_value=True), \
+                    patch.object(probe.host_process, "terminate_verified") as terminate, \
+                    patch("reader_worker.end_session"), patch.object(probe.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "cleanup incomplete"):
+                    probe.cleanup_reader_workers({}, timeout=.001)
+                terminate.assert_not_called()
+
+    def test_current_fake_reader_reports_current_model_and_exact_event_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program, trace = root / "fake", root / "trace"
+            probe.fake_reader(program, trace, current=True)
+            requests = [{"id": 1, "method": "initialize"}, {"id": 2, "method": "thread/start"},
+                        {"id": 3, "method": "turn/start", "params": {"input": [{"text": 'PAYLOAD:\n{"cards":[{"id":"fake-node"}]}'}]}}]
+            completed = subprocess.run([sys.executable, str(program)],
+                input="".join(json.dumps(item) + "\n" for item in requests), text=True,
+                capture_output=True, check=True, timeout=3)
+            rows = [json.loads(line) for line in completed.stdout.splitlines()]
+            self.assertEqual(rows[1]["result"]["model"], probe.MODEL)
+            for row in rows:
+                if "method" in row:
+                    self.assertEqual(row["params"]["threadId"], "fake-thread")
+                    self.assertEqual(row["params"]["turnId"], "fake-reader-turn")
+            self.assertEqual(json.loads(trace.read_text())["selected_id"], "fake-node")
 
 
 if __name__ == "__main__":

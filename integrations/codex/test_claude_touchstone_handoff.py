@@ -8,11 +8,11 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
+import background_state
 import capture_source
 import host_files
 import reader_worker
 import recording_contract as contract
-import registry_recording
 import touchstone_handoff as handoff
 from rollout_primitives import encoded, digest
 from store_registry import NativeSelection
@@ -85,20 +85,19 @@ class ClaudeHandoffTests(unittest.TestCase):
         native.start(); self.addCleanup(native.stop)
         self.config = {"schema": "mneme.claude-hooks.config.v1", "source_host": "claude_code", "assessor": "claude_code",
             "state_dir": self.root / "state", "project_root": self.root, "memory_scope": "registry",
+            "reader_model": "claude-sonnet-4-6", "librarian_effort": "medium",
             "memory_mode": "async", "recording_mode": "automatic", "frozen_selection": self.selected.to_dict()}
         self.event = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "turn_id": "next",
                       "source_host": "claude_code", "agent_type": "custom-root", "cwd": str(self.root)}
         self.activate()
 
     def activate(self, turn="next", closed=False):
-        directory = reader_worker._directory(self.config)
-        host_files.ensure_state_directory(directory)
-        path, lock = reader_worker._paths(self.config, "s")
-        host_files.atomic_write(lock, b"")
-        state = reader_worker._new(self.config)
-        state["config_pin"] = registry_recording.config_digest(self.config)
-        state["active"] = {"turn": turn, "closed": closed}
-        reader_worker._write(path, state)
+        with background_state.transaction(self.config, "s", create=True) as store:
+            state = store.load_reader(default=reader_worker._new(self.config))
+            state["config_pin"] = reader_worker._config_current(self.config)
+            self.assertIsNotNone(state["config_pin"])
+            state["active"] = {"turn": turn, "closed": closed}
+            store.save_reader(state)
 
     def freeze(self, *, source=None, summary="A shared voice", body="This scene might matter.", key="b" * 64, citations=None, effect=None):
         prompt, context = contract.prepare(source or observation(), selected_stores=self.selected.recordable)

@@ -87,10 +87,13 @@ symlinked project `.mneme` directories, legacy privacy metadata, databases, bodi
 or leases.
 
 A configured process freezes the logical config path, resolved target and file
-contents. Changing the target (even to identical contents in a new Home Manager
-generation) invalidates that selection: restart configured MCP processes/start
-fresh sessions and reassess queued work after activating a new generation. A
-symlink is not a live hot-reload mechanism.
+contents. Changing the target, even to identical contents in a new Home Manager
+generation, invalidates that exact execution proof. Restart configured MCP
+processes to acquire a new selection. Native foreground hooks can instead acquire
+and rebind a current proof for the same session after worker quiescence. Background
+jobs compare the relevant owner and policy without resetting history for a changed
+file hash; old background actors cannot acquire fresh authority themselves. A
+symlink is not a live hot-reload mechanism, and discovery may need fresh metadata.
 
 Be deliberate about grants: omitted permissions, core/context delivery and
 per-store background switches have enabled defaults. Contradiction notices are
@@ -99,7 +102,10 @@ installation.
 
 ### Independent controls
 
-- `permissions.read = false` blocks reads; `write = false` blocks writes and upkeep.
+- `permissions.read = false` blocks ordinary reads and recall; `write = false`
+  blocks writes and upkeep. An explicitly enabled recording operation can still
+  read its selected capture guidance under that operation's authority, not a
+  general read grant. Read-disabled owners do not supply overlap memories.
 - `delivery.core` controls passive startup core independently of background work.
 - `delivery.context` controls task context. `background.recall` enables its
   asynchronous collection; `background.record` enables automatic recording.

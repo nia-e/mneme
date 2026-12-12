@@ -264,7 +264,11 @@ class DiscoveryChildReplayTests(unittest.TestCase):
              patch("store_registry.native_bridge", side_effect=response) as bridge:
             with store_registry.native_selection_budget(3):
                 hooks._config(self.path, cwd=self.root)
-        self.assertEqual([call.kwargs["timeout"] for call in bridge.call_args_list], [3, 2, 1])
+        # Initial acquisition and exact post-load replay share the deadline;
+        # semantic pinning reuses that checked selection instead of reloading it.
+        self.assertEqual([call.kwargs["timeout"] for call in bridge.call_args_list], [3, 2])
+        self.assertNotIn("--expected-selection-digest", bridge.call_args_list[0].args[1])
+        self.assertIn("--expected-selection-digest", bridge.call_args_list[1].args[1])
 
     def test_expired_initial_load_does_not_buy_another_replay_budget(self):
         now = [100.0]
