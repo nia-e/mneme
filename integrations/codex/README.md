@@ -793,6 +793,35 @@ missing configuration still refuses. A successful preview proves neither owner
 availability nor authorization. The installed hooks acquire their own selection
 when invoked; there is no offline fallback to a different store.
 
+**Package-managed updates:** give the package a fixed executable path. The
+command takes the event on stdin and forwards stdout, stderr, exit status, and
+any arguments (`--core`, `--reader-background`, or none) unchanged. For example,
+the executable in each generation of a Nix profile can be as small as:
+
+```sh
+#!/bin/sh
+exec /absolute/python3 /absolute/runtime/hook_launcher.py \
+  --config /absolute/private/device-hooks.json "$@"
+```
+
+Bind the **profile path**, not a resolved store path, once:
+
+```sh
+python3 /absolute/runtime/stable_hooks.py bind \
+  --stable-root /absolute/private/mneme-hooks \
+  --command /absolute/profile/current/bin/mneme-codex-hook
+```
+
+This creates or reuses the same real `launch` file and points `current` straight
+at that executable. Nothing pins its contents. Switch profiles or atomically
+replace the executable: the next invocation, even in an open session, follows
+the new version. Use an absolute path because a project's `PATH` can differ
+from the one you installed with. To revert, switch the profile back or rebind
+the previous command. Keep the prior runtime available to running workers.
+Package managers that own the selector should perform the binding themselves.
+
+**Without a package manager:** alternatively, stage and select a Python wrapper:
+
 ```sh
 python3 /absolute/runtime/stable_hooks.py prepare \
   --stable-root /absolute/private/mneme-hooks \
@@ -820,12 +849,10 @@ the proposal's `global_hooks`, then review/trust them through Codex. Refresh
 already-loaded recipes or start fresh sessions. This helper does not edit Codex
 configuration, grant trust, manage services, or rewrite lifecycle/accounting state.
 
-After cutover, an update only stages a new wrapper and selects its plan. The
-native command remains `/bin/sh /absolute/private/mneme-hooks/launch`; the real
-launcher executes the selected wrapper, which binds one interpreter, dispatcher
-and config pathname. Nix store paths belong in that wrapper, not the native
-recipe. Roll back by selecting the retained old plan. Running workers keep their
-existing runtime; retain old bundles until they drain.
+With staged wrappers, update by selecting a new plan and roll back by selecting
+the retained old plan. In either mode the native command remains
+`/bin/sh /absolute/private/mneme-hooks/launch`. Nix store paths belong in the
+package, not the native recipe.
 
 This deliberately trusts updated installed code. It does not bypass trust for
 other hooks or silently approve new native definitions. Adding an event or changing

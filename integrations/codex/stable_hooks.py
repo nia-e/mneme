@@ -6,9 +6,10 @@ is deliberately mutable through <stable-root>/current, an atomic symlink to one
 absolute runtime wrapper path. Python is resolved on PATH at each launch by
 default; an explicit absolute interpreter spelling is also supported.
 
-Install only stages files; select is the explicit atomic activation (and rollback)
-operation. Neither grants native hook trust, touches an owner or lifecycle ledger,
-nor migrates running workers. Retain prior bundles and plans until work drains.
+For a package-managed executable, bind its fixed absolute path once. Each hook
+then uses the installed command, including after a package/profile switch.
+Alternatively install a staged Python wrapper and select it explicitly.
+Neither mode edits Codex trust or migrates running workers.
 """
 from __future__ import annotations
 
@@ -209,11 +210,8 @@ def prepare(*, stable_root, runtime, python="python3", hooks_program, hook_confi
     return plan
 
 
-def _artifacts(plan):
-    root = Path(plan["stable_root"])
-    return (root / "launch", root / "current",
-            render_entrypoint(root / "current"),
-            render_runtime(plan["python"], plan["hooks_program"], plan["hook_config_path"], schema=plan["schema"]))
+def _wrapper(plan):
+    return render_runtime(plan["python"], plan["hooks_program"], plan["hook_config_path"], schema=plan["schema"])
 
 
 def _current(selector):
@@ -269,6 +267,35 @@ def _result(operation, plan, previous):
             "runtime": plan["runtime"], "previous_runtime": previous}
 
 
+def _launcher(root):
+    entrypoint, selector = root / "launch", root / "current"
+    shim = render_entrypoint(selector)
+    existing = _optional_read(entrypoint, MAX_PLAN_BYTES, private=True)
+    if existing is not None and existing != shim:
+        raise ValueError("stable entrypoint differs; preserve it and inspect before installing")
+    previous = _current(selector)
+    if previous is not None and existing is None:
+        raise ValueError("stable selector exists without its entrypoint; inspect the partial installation")
+    return entrypoint, selector, shim, existing, previous
+
+
+def bind(*, stable_root, command):
+    """Forward to a package-managed executable. Keep the path, not its current target."""
+    _posix()
+    root, command = _path(stable_root), _path(command)
+    entrypoint, selector, shim, existing, previous = _launcher(root)
+    if not command.is_file() or not os.access(command, os.X_OK):
+        raise ValueError("stable hooks require an executable command")
+    if command == selector or (existing is not None and command.samefile(entrypoint)):
+        raise ValueError("the hook command cannot be its own launcher or selector")
+    host_files.ensure_private_directory(root)
+    if existing is None:
+        _new_file(entrypoint, shim)
+    if previous != str(command):
+        _publish_selector(selector, command)
+    return _result("bind", {"stable_root": str(root), "runtime": str(command)}, previous)
+
+
 def install(plan):
     """Stage a NEW wrapper and create/reuse the exact shim; do not select it.
 
@@ -277,14 +304,9 @@ def install(plan):
     """
     plan = _checked(plan)
     _inputs(plan)
-    entrypoint, selector, shim, wrapper = _artifacts(plan)
+    wrapper = _wrapper(plan)
     runtime = Path(plan["runtime"])
-    existing = _optional_read(entrypoint, MAX_PLAN_BYTES, private=True)
-    if existing is not None and existing != shim:
-        raise ValueError("stable entrypoint differs; preserve it and inspect before installing")
-    previous = _current(selector)
-    if previous is not None and existing is None:
-        raise ValueError("stable selector exists without its entrypoint; inspect the partial installation")
+    entrypoint, _, shim, existing, previous = _launcher(Path(plan["stable_root"]))
     if os.path.lexists(runtime):
         raise ValueError("runtime wrapper already exists; preserve it and choose a new runtime path")
     host_files.ensure_private_directory(Path(plan["stable_root"]))
@@ -303,12 +325,13 @@ def select(plan):
     """
     plan = _checked(plan)
     _inputs(plan)
-    entrypoint, selector, shim, wrapper = _artifacts(plan)
+    root = Path(plan["stable_root"])
+    entrypoint, selector = root / "launch", root / "current"
     host_files.check_private_directory(Path(plan["stable_root"]))
     runtime = Path(plan["runtime"])
-    if _read(entrypoint, MAX_PLAN_BYTES, private=True) != shim:
+    if _read(entrypoint, MAX_PLAN_BYTES, private=True) != render_entrypoint(selector):
         raise ValueError("stable entrypoint differs; inspect before selecting a runtime")
-    if _read(runtime, MAX_PLAN_BYTES, private=True) != wrapper or not os.access(runtime, os.X_OK):
+    if _read(runtime, MAX_PLAN_BYTES, private=True) != _wrapper(plan) or not os.access(runtime, os.X_OK):
         raise ValueError("runtime wrapper differs from its plan; stage a new runtime")
     previous = _current(selector)
     _publish_selector(selector, runtime)
@@ -331,6 +354,9 @@ def _plan_file(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
+    direct = commands.add_parser("bind", help="forward hooks to a fixed package-managed executable")
+    direct.add_argument("--stable-root", required=True)
+    direct.add_argument("--command", required=True, help="absolute executable path, followed at each invocation")
     preview = commands.add_parser("prepare", help="print an install plan without changing files")
     preview.add_argument("--python", default="python3")
     for name in ("stable-root", "runtime", "hooks-program", "hook-config-path"):
@@ -341,7 +367,9 @@ def main(argv=None):
         operation.add_argument("--plan", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.operation == "prepare":
+        if args.operation == "bind":
+            result = bind(stable_root=args.stable_root, command=args.command)
+        elif args.operation == "prepare":
             result = prepare(**{key: value for key, value in vars(args).items() if key != "operation"})
         else:
             plan = _plan_file(args.plan)

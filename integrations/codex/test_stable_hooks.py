@@ -122,6 +122,52 @@ class StableHookTests(unittest.TestCase):
         self.publish(plan)
         self.assertEqual(self.invoke().returncode, 0)
 
+    def test_bind_follows_profile_switch_without_mutating_launcher_or_selector(self):
+        profile = self.base / "user's profile"
+        for generation in ("first", "second"):
+            directory = self.base / generation
+            directory.mkdir()
+            command = directory / "mneme-codex-hook"
+            command.write_text(f'#!/bin/sh\nprintf "%s\\n" {generation} "$@"\nread -r line\nprintf "%s" "$line"\n')
+            command.chmod(0o700)
+        profile.symlink_to(self.base / "first")
+        command = profile / "mneme-codex-hook"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(stable_hooks.main(["bind", "--stable-root", str(self.root),
+                                                "--command", str(command)]), 0)
+        self.assertEqual(json.loads(output.getvalue())["runtime"], str(command))
+        paths = [self.root / name for name in ("launch", "current")]
+        before = [path.lstat() for path in paths]
+        self.assertEqual(os.readlink(paths[1]), str(command))
+        self.assertEqual(self.invoke("--core", payload=b"event\n").stdout, b"first\n--core\nevent")
+        link = self.base / "new"
+        link.symlink_to(self.base / "second")
+        link.replace(profile)
+        result = self.invoke("--reader-background", payload=b"payload\n")
+        self.assertEqual(result.stdout, b"second\n--reader-background\npayload")
+        self.assertEqual(stable_hooks.bind(stable_root=self.root, command=command)["previous_runtime"], str(command))
+        self.assertEqual([path.lstat().st_ino for path in paths], [stat.st_ino for stat in before])
+        profile.unlink()
+        self.assert_refused(self.invoke())
+
+    def test_bind_and_roll_back_an_already_installed_recipe(self):
+        self.publish()
+        entrypoint = self.root / "launch"
+        before = entrypoint.stat().st_ino
+        for bad in (self.base / "missing", self.config, entrypoint, self.root / "current", "relative"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                stable_hooks.bind(stable_root=self.root, command=bad)
+            self.assertEqual(os.readlink(self.root / "current"), str(self.runtime))
+        command = self.base / "hook"
+        command.write_text("#!/bin/sh\nexit 23\n")
+        command.chmod(0o700)
+        previous = stable_hooks.bind(stable_root=self.root, command=command)
+        self.assertEqual(previous["previous_runtime"], str(self.runtime))
+        self.assertEqual(self.invoke().returncode, 23)
+        stable_hooks.select(self.plan)
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(entrypoint.stat().st_ino, before)
+
     def test_default_interpreter_resolves_current_path_and_symlink_at_each_launch(self):
         first, second = self.base / "first", self.base / "second"
         first.mkdir()
