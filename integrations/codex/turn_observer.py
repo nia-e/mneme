@@ -389,6 +389,60 @@ class _Deferred(ValueError):
     pass
 
 
+def _uint64(value):
+    return type(value) is int and 0 <= value < 2**64
+
+
+def _valid_allocation(payload):
+    # Codex's optional replay allocation is not the wire identity. Always
+    # retain/check the actual item ID, even if the provider added a suffix.
+    if "id_allocation" not in payload:
+        return True
+    allocation = payload["id_allocation"]
+    return (is_token(payload.get("id")) and isinstance(allocation, dict)
+            and set(allocation) <= {"prefix", "salt", "ordinal", "value", "suffix"}
+            and is_token(allocation.get("salt"))
+            and all(is_token(allocation[k]) for k in ("prefix", "suffix") if k in allocation)
+            and all(_uint64(allocation.get(k)) for k in ("ordinal", "value")))
+
+
+def _host_control(payload, harness):
+    # These are host history inputs, never a tool action, user instruction
+    # or permission to apply a configuration change. Only recognize the
+    # exact controls persisted by Codex; other response items must defer.
+    if payload["type"] == "configuration_update":
+        reasoning = payload.get("reasoning")
+        return (set(payload) == {"type", "reasoning"}
+                and isinstance(reasoning, dict) and set(reasoning) == {"effort"}
+                and is_token(reasoning["effort"])
+                and isinstance(harness, dict)
+                and set(harness) == {"client_authored", "harness_authored_configuration"}
+                and harness["client_authored"] is False
+                and harness["harness_authored_configuration"] is True)
+    if payload["type"] == "additional_tools":
+        tools = payload.get("tools")
+        return (set(payload) <= {"type", "id", "id_allocation", "role", "tools"}
+                and ("id" not in payload or is_token(payload["id"])) and _valid_allocation(payload)
+                and payload.get("role") == "developer" and isinstance(tools, list) and bool(tools)
+                and all(isinstance(tool, dict) and is_token(tool.get("type")) for tool in tools))
+    return False
+
+
+def _confirmed_code_mode_delivery(payload, harness):
+    # history::rollout_payload deliberately leaves phase absent. Only its
+    # complete, ordered delivery is a public (non-final) assistant assertion.
+    content = payload.get("content")
+    return (set(payload) == {"type", "id", "role", "content", META}
+            and isinstance(harness, dict)
+            and set(harness) <= {"client_authored", "delivered_assistant_message",
+                                 "user_input_order", "retained_source"}
+            and harness.get("client_authored") is False
+            and harness.get("delivered_assistant_message") == "codex:code-mode-delivery:v1:complete"
+            and _uint64(harness.get("user_input_order"))
+            and isinstance(content, list) and len(content) == 1
+            and isinstance(content[0], dict) and set(content[0]) == {"type", "text"})
+
+
 def _work():
     return {"bytes_read": 0, "records_parsed": 0, "source_bytes_read": 0,
             "evidence_bytes": 0}
@@ -860,6 +914,9 @@ def observe_source_turn(admission, *, limits=Limits(), delivery=None):
             host_turn = metadata.get("turn_id") if isinstance(metadata, dict) else None
             if typ == "reasoning":
                 continue
+            if _host_control(payload, row.get("metadata")):
+                omit("other_host_message")
+                continue
             if typ == "agent_message":
                 # Codex delivers both public text and opaque encrypted agent
                 # messages here. Neither is user authority or root evidence.
@@ -869,7 +926,8 @@ def observe_source_turn(admission, *, limits=Limits(), delivery=None):
                 if len(encoded(payload)) > limits.item_bytes:
                     raise _Deferred("agent_message_bytes_exceeded")
                 content = payload.get("content")
-                if (set(payload) != {"type", "id", "author", "recipient", "content", META}
+                if (set(payload) - {"id_allocation"} != {"type", "id", "author", "recipient", "content", META}
+                        or not _valid_allocation(payload)
                         or any(not isinstance(payload.get(key), str)
                                or len(payload[key].encode()) > 256
                                or not re.fullmatch(r"(?:/[A-Za-z0-9_.:-]+)+", payload[key])
@@ -939,6 +997,8 @@ def observe_source_turn(admission, *, limits=Limits(), delivery=None):
                     if len(slots) != len(content):
                         omit("non_user_text_input")
                 else:
+                    if phase is None and _confirmed_code_mode_delivery(payload, row.get("metadata")):
+                        phase = "commentary"
                     if phase not in ("commentary", "final_answer"):
                         raise _Deferred("unsupported_assistant_phase")
                     if not is_token(item_id) or host_turn != admission.turn_id:

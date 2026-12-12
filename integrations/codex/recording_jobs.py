@@ -1148,7 +1148,10 @@ def _finish(data, job, outcome, reason, receipt=None, diagnostic=None, context_d
 def session_start(config, event):
     """Remember trusted lifecycle meaning, not a claim that EOF precedes task_start."""
     source = event.get("source")
-    if source not in ("startup", "resume", "clear", "compact"):
+    if (source not in capture_source.CODEX_START_SOURCES
+            or event.get("hook_event_name", "SessionStart") != "SessionStart"
+            or event.get("agent_id")
+            or event.get("agent_type") and capture_source.source_host(config) == capture_source.CODEX):
         return
     def start(data):
         # Existing state never receives another fresh-first-turn exception.

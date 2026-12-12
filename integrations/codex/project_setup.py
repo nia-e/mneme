@@ -21,7 +21,7 @@ from profile import load_profile
 from misc_binding import _codex_configured
 from service import ServiceConfig, ensure_ready, load_config, _expected_catalog
 from mcp_client import McpClient
-from host_files import open_directory, open_regular
+from host_files import check_private_directory, ensure_private_directory, open_directory, open_regular
 from host_platform import default_data_dir, executable_name, is_executable
 
 SCHEMA = "mneme.project-init.v1"
@@ -393,9 +393,15 @@ def setup_native(args, result, root, selection):
     native_selection(mnemed, root, memory, expected=baseline["digest"])
     result["stage"] = "store_admission"
     store = "adopted" if db.exists() else "created"
-    if not db.exists():
+    bodies = db.with_suffix(".bodies")
+    if store == "created":
+        if os.path.lexists(bodies):
+            raise ValueError(f"unpaired body root {bodies}; restore the matching database before setup")
         install.config_directory(dot)
         native(mnemed, root, "--db", db, "capture", "init")
+        # Low-level capture init publishes only the database. Only the
+        # successful creator may provision the accompanying empty body root.
+        ensure_private_directory(bodies, parents=False, exist_ok=False)
     verified = native(mnemed, root, "--db", db, "capture", "inspect")
     db_id = verified.get("db_id")
     if not isinstance(db_id, str) or not DB_ID.fullmatch(db_id):
@@ -412,6 +418,11 @@ def setup_native(args, result, root, selection):
     native_setup_baseline(baseline, root, name)
     if name in local_names or db_id in local_ids:
         raise ValueError("native project would duplicate a local store name/identity; explicit bindings are not overwritten")
+    if store == "adopted":
+        try:
+            check_private_directory(bodies)
+        except OSError as error:
+            raise ValueError(f"missing or unsafe body root {bodies}; restore the private matching directory before setup") from error
     q = lambda value: json.dumps(value, ensure_ascii=False)
     after = (b'schema = "mneme.config.v1"\n' if before is None else before) + (
         f'\n[stores.{q(name)}]\nid = {q(db_id)}\n'
@@ -576,7 +587,7 @@ def setup(args, result):
         # All configuration/precondition validation precedes storage creation.
         plan = install.prepare(root, prefix, mnemed, mcp, port, recall_mode="async",
                                recording_mode="off" if args.no_recording else "automatic",
-                               reader_model=install.READER_MODELS[0], reader_codex=reader_codex,
+                               reader_model=install.MODEL, reader_codex=reader_codex,
                                python=getattr(args, "python", "python3"),
                                mcp_command=mcp_command, native_command="mnemed",
                                store_registry=store_registry)

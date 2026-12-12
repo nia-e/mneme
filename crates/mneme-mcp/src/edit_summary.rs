@@ -18,7 +18,7 @@ impl PreparedSummaryEdit {
             .remove("db")
             .ok_or("edit_summary requires explicit argument `db`")?;
         let db = db.as_str().ok_or("edit_summary db must be a string")?;
-        if db.is_empty() || db.len() > 256 || db.trim() != db || db.chars().any(char::is_control) {
+        if !crate::valid_owner_alias(db) {
             return Err(
                 "edit_summary db must be 1..=256 UTF-8 bytes, trimmed, without controls".into(),
             );

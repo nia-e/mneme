@@ -142,6 +142,11 @@ impl Network {
     fn assert_once(&self) {
         for (id, owner) in &self.0 {
             assert_eq!(count(owner), 1, "publisher {id}");
+            assert_eq!(
+                owner.delete_calls.load(Ordering::Relaxed),
+                1,
+                "publisher {id}"
+            );
             let requests = owner.requests.lock().unwrap();
             assert!(requests.iter().all(|request| matches!(
                 request["name"].as_str(),

@@ -201,10 +201,11 @@ launches routed through `codex_guard.py`; heartbeat owns its gate itself. Ship
 
 ### One cycle
 
-The runner claims at most four events, then runs orientation (at most 90 seconds)
-and optionally work. Work presets are `brief` (`gpt-6-sol`, low), `normal`
-(`gpt-6-sol`, medium), `deep` (`gpt-6-sol`, xhigh), and `maximal`
-(`gpt-6-astra`, ultra). Model output chooses a fixed preset, not executable flags.
+The runner claims at most four events, then runs orientation (the `brief` preset,
+at most 90 seconds) and optionally work. The `brief`, `normal` and `deep` presets
+use `gpt-6.2-sol` at low, medium and xhigh effort respectively. Only `maximal`
+uses `gpt-6.3-astra` at ultra effort. Model output chooses a fixed preset, not
+executable flags.
 
 The default 600-second deadline covers the **whole cycle**. `--timeout SECONDS`
 selects a positive finite deadline; `--timeout unlimited` removes the work deadline

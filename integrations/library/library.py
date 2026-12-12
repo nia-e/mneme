@@ -287,6 +287,18 @@ def _entry(catalog, owner, project):
                  and e.get("project_id") == project), None)
 
 
+def _check_descriptor_claim(catalog, owner, project, db_id, *, withdrawn=False):
+    # Native readers need one descriptor per project (including tombstones)
+    # and one active descriptor per database. A trusted peer is not a transfer
+    # of ownership. Check under the catalog lock before changing routes or bytes.
+    for row in catalog["entries"]:
+        if row.get("project_id") == project:
+            if row.get("owner_device_id") != owner or row.get("db_id") != db_id:
+                raise LibraryError("project identity conflict; review the catalog before moving owners")
+        elif not withdrawn and not row.get("withdrawn") and row.get("db_id") == db_id:
+            raise LibraryError("database identity conflict; review the existing project before enrollment")
+
+
 def _project_id(device_id, project_root):
     return hashlib.sha256((device_id + "\0" + str(Path(project_root).resolve())).encode()).hexdigest()[:32]
 
@@ -651,6 +663,7 @@ def register_local_project(config_path, project_root, db_id, *, database, owner_
             return False
         if old and old["database"] != database:
             raise LibraryError("project owner database alias conflicts with catalog; review explicitly")
+        _check_descriptor_claim(catalog, config["device_id"], project, db_id)
         # Validate the route maps before publishing even an empty config.
         routes = config.setdefault("owner_routes", {})
         if not isinstance(routes, dict) or not isinstance(routes.get(config["device_id"], {}), dict):
@@ -708,6 +721,7 @@ def enroll_project(config_path, project_root, db_id=None, *, display_name=None, 
         if policy is not None and not _publication_eligible(
                 project_root, catalog_path, {"db_id": db_id, "database": selected_database}, policy):
             return False
+        _check_descriptor_claim(catalog, config["device_id"], project, db_id)
         if old and not old.get("withdrawn"):
             if database is not None and old["database"] != _component(database, "owner database alias"):
                 raise LibraryError("project owner database alias conflicts with catalog; review explicitly")
@@ -1199,6 +1213,7 @@ def receive(config_path, data, *, authenticated_peer, include_ack=False,
                 raise LibraryError("invalid withdrawal flag")
             if withdrawn and snapshot is not None:
                 raise LibraryError("withdrawal cannot carry snapshot")
+            _check_descriptor_claim(catalog, owner, project, db_id, withdrawn=withdrawn)
             replicas = old.get("replicas", []) if old else []
             known_old_generations = {r.get("generation") for r in replicas}
             if snapshot is not None:

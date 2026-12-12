@@ -65,6 +65,7 @@ class ProjectSetupTests(unittest.TestCase):
         self.assertFalse(config.with_name(config.name + ".publisher.json").exists())
         receipt = json.loads((self.root / ".mneme/codex-integration/receipt.json").read_text())
         self.assertEqual(receipt["plan"]["library_enrollment"], "none")
+        self.assertEqual(receipt["plan"]["reader_model"], "gpt-6.2-sol")
         self.assertNotIn("library_helper", result)
 
     def registry_config(self, path=None):

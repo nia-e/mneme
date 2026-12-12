@@ -360,6 +360,7 @@ async fn discovery_register_forwards_exact_declaration_and_optional_pin_through_
             client.call_tool(tool, args.clone()).await.unwrap()
         } else {
             decode_tool_result(
+                tool,
                 &client
                     .raw_rpc("tools/call", json!({"name":tool, "arguments":args}))
                     .await

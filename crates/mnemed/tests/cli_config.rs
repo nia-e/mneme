@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
     sync::atomic::Ordering,
+    time::Duration,
 };
 
 struct Fixture {
@@ -110,6 +111,8 @@ permissions = {{ read = true, write = {write} }}
                 digest,
                 "--max-native-bytes",
                 "1024",
+                "--timeout-ms",
+                "600",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -129,6 +132,19 @@ permissions = {{ read = true, write = {write} }}
             String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice(&output.stdout).unwrap()
+    }
+    fn with_peer(&self, options: discovery_fixture::Options) -> discovery_fixture::Fixture {
+        let peer = discovery_fixture::Fixture::with_options(Value::Null, options);
+        std::fs::write(
+            &self.config,
+            format!(
+                "schema='mneme.config.v1'\n[stores.renamed]\nid='{}'\nowner={{url='{}',db='project'}}\nactive={{workspace='any'}}\npermissions={{read=true,write=true}}\n",
+                discovery_fixture::DB,
+                peer.url,
+            ),
+        )
+        .unwrap();
+        peer
     }
     fn no_contact(&self) {
         assert!(
@@ -350,6 +366,62 @@ fn bridge_denied_write_and_stale_digest_are_precontact_with_known_zero_work() {
     );
     assert_eq!(stale["work"]["decoded_bytes"], 0);
     fixture.no_contact();
+}
+
+#[test]
+fn bridge_closes_each_one_shot_session_including_save_refusal_before_submission() {
+    let fixture = Fixture::new();
+    let peer = fixture.with_peer(discovery_fixture::Options {
+        advertised_discovery: false,
+        ..Default::default()
+    });
+    let selected = fixture.select();
+    for (index, request) in [
+        json!({"tool":"databases","arguments":{}}),
+        json!({"tool":"owner_capabilities","arguments":{}}),
+        // The peer has no SAVE or exact readback. A refused write still needs
+        // to close the protocol session used to inspect the catalog.
+        json!({"tool":"save/verified","arguments":{"payload":{"summary":"demo"}}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let saving = request["tool"] == "save/verified";
+        let reply = fixture.call(selected["digest"].as_str().unwrap(), request);
+        assert_eq!(reply["ok"], !saving, "{reply}");
+        if saving {
+            assert_eq!(reply["error"]["kind"], "protocol", "{reply}");
+        }
+        assert_eq!(peer.initialize_calls.load(Ordering::Relaxed), index + 1);
+        assert_eq!(peer.database_calls.load(Ordering::Relaxed), index + 1);
+        assert_eq!(peer.delete_calls.load(Ordering::Relaxed), index + 1);
+    }
+}
+
+#[test]
+fn stalled_http_teardown_does_not_replace_the_bridge_result_or_renew_its_budget() {
+    for state in ["open", "maintenance"] {
+        let fixture = Fixture::new();
+        let peer = fixture.with_peer(discovery_fixture::Options {
+            database_state: state,
+            delete_delay: Duration::from_secs(5),
+            ..Default::default()
+        });
+        let selected = fixture.select();
+        let result = fixture.call(
+            selected["digest"].as_str().unwrap(),
+            json!({"tool":"databases","arguments":{}}),
+        );
+        assert_eq!(result["ok"], state == "open", "{result}");
+        assert_eq!(peer.database_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(peer.delete_calls.load(Ordering::Relaxed), 1);
+        // Leave headroom for scheduling, while distinguishing a fresh
+        // 600 ms transport timeout from cleanup under the original deadline.
+        assert!(
+            result["work"]["native_seconds"].as_f64().unwrap() < 0.6,
+            "{result}"
+        );
+    }
 }
 
 #[test]

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from host_platform import prepare_reader_codex
+from librarian_policy import MODEL, DEFAULT_EFFORT
 from target_policy import workshop_policy, WORKSHOP_SCHEMA
 
 
@@ -17,7 +18,7 @@ def prepare(*, workspace_root, state_dir, service_config, database_path, db_id, 
         raise ValueError("workshop requires existing workspace and absolute state directory")
     config = {"schema": WORKSHOP_SCHEMA, "project_root": str(root), "state_dir": str(state),
               "service_config": str(service), "memory_scope": "workshop", "memory_mode": "async",
-              "reader_model": "gpt-6.1-sol", "librarian_effort": "medium", "recording_mode": "automatic",
+              "reader_model": MODEL, "librarian_effort": DEFAULT_EFFORT, "recording_mode": "automatic",
               **reader,
               "store_target": {"db_alias": "user", "database_path": database_path, "db_id": db_id}}
     workshop_policy(config)

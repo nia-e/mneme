@@ -18,7 +18,7 @@ impl PreparedRetag {
             .remove("db")
             .ok_or("retag requires explicit argument `db`")?;
         let db = db.as_str().ok_or("retag db must be a string")?;
-        if db.is_empty() || db.len() > 256 || db.trim() != db || db.chars().any(char::is_control) {
+        if !crate::valid_owner_alias(db) {
             return Err("retag db must be 1..=256 UTF-8 bytes, trimmed, without controls".into());
         }
         if crate::optional_expected_db_id(raw)?.is_none() {

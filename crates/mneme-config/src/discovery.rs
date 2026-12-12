@@ -280,7 +280,7 @@ impl ConfigDeclarations {
         }
         Ok(())
     }
-    fn materialize_background(&self) -> Background {
+    pub(super) fn materialize_background(&self) -> Background {
         let mut background = Background::default();
         if let Some(value) = &self.background {
             if let Some(enabled) = value.enabled {

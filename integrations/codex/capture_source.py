@@ -11,6 +11,9 @@ import os
 CODEX = "codex"
 CLAUDE = "claude_code"
 HOSTS = (CODEX, CLAUDE)
+# Codex dispatches spawned forks as SubagentStart, not SessionStart.
+# A root fork has its own lifecycle, never a fresh-recording exception.
+CODEX_START_SOURCES = ("startup", "resume", "clear", "compact", "fork")
 LEGACY_OBSERVATION_SCHEMA = "mneme.capture-turn-observation.v1"
 OBSERVATION_SCHEMA = "mneme.capture-turn-observation.v2"
 CODEX_CONFIG_SCHEMAS = frozenset(f"mneme.codex-hooks.config.v{version}" for version in range(1, 14))

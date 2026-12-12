@@ -119,14 +119,26 @@ pub enum ClientErrorClass {
     Tool,
 }
 
+/// Advisory on a refused core read only. This is not a generic retry policy.
+pub const CORE_RETRY_AFTER_MS: &str = "mneme/core-retry-after-ms";
+
 #[derive(Debug)]
-struct ToolError(String);
+struct ToolError {
+    message: String,
+    core_retry_after_ms: Option<u64>,
+}
 impl std::fmt::Display for ToolError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for ToolError {}
+
+/// Only a direct core tool refusal carries a hint. Never infer one from text,
+/// an enclosing failure, or another request in the same session.
+pub fn core_retry_after_ms(error: &(dyn std::error::Error + 'static)) -> Option<u64> {
+    error.downcast_ref::<ToolError>()?.core_retry_after_ms
+}
 
 pub fn classify_error(error: &(dyn std::error::Error + 'static)) -> ClientErrorClass {
     let mut current = Some(error);
@@ -1085,7 +1097,6 @@ impl RemoteClient {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(timeouts.request)
             .build()?;
         let (endpoint, ssh) = match parsed.scheme() {
             "http" | "https" => {
@@ -1168,7 +1179,7 @@ impl RemoteClient {
                 "known native read timed out".into(),
             )))
         });
-        let result = result.and_then(|value| decode_tool_result(&value));
+        let result = result.and_then(|value| decode_tool_result(name, &value));
         if result
             .as_ref()
             .err()
@@ -1185,7 +1196,7 @@ impl RemoteClient {
         self.validate_tool_call(&params)?;
         let response = self.raw_rpc("tools/call", params).await;
         let result = match response {
-            Ok(value) => decode_tool_result(&value),
+            Ok(value) => decode_tool_result(name, &value),
             Err(error) => Err(error),
         };
         if result
@@ -1394,6 +1405,7 @@ impl RemoteClient {
             let mut request = self
                 .http
                 .delete(self.endpoint.clone())
+                .timeout(self.request_timeout)
                 .header("mcp-session-id", session);
             if let Some(protocol) = self.protocol.take() {
                 request = request.header("mcp-protocol-version", protocol);
@@ -1549,6 +1561,9 @@ impl RemoteClient {
         let mut request = self
             .http
             .post(self.endpoint.clone())
+            // A retained connection can outlive its first operation's budget.
+            // Do not pin all later requests to a short catalog deadline.
+            .timeout(self.request_timeout)
             .header(ACCEPT, ACCEPT_MCP)
             .header(CONTENT_TYPE, "application/json")
             .body(body);
@@ -1870,16 +1885,30 @@ fn decode_rpc_response(response: Value, id: u64) -> Result<Value, AnyErr> {
     }
 }
 
-fn decode_tool_result(result: &Value) -> Result<Value, AnyErr> {
+fn decode_tool_result(name: &str, result: &Value) -> Result<Value, AnyErr> {
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         let message = result
             .pointer("/content/0/text")
             .and_then(Value::as_str)
             .unwrap_or("tool failed");
-        return Err(Box::new(ToolError(format!(
-            "remote MCP tool failed: {}",
-            safe_error(message)
-        ))));
+        let core_retry_after_ms = if name == "core"
+            && result["content"]
+                .as_array()
+                .is_some_and(|items| items.len() == 1)
+            && result["content"][0]["type"] == "text"
+            && result["content"][0]["text"].is_string()
+            && result.get("structuredContent").is_none()
+        {
+            result["_meta"][CORE_RETRY_AFTER_MS]
+                .as_u64()
+                .filter(|ms| (1..=1000).contains(ms))
+        } else {
+            None
+        };
+        return Err(Box::new(ToolError {
+            message: format!("remote MCP tool failed: {}", safe_error(message)),
+            core_retry_after_ms,
+        }));
     }
     if result.get("isError").is_some() && result.get("isError").and_then(Value::as_bool).is_none() {
         return Err("remote MCP tool result has invalid isError".into());
@@ -2274,6 +2303,7 @@ mod tests {
                 client.call_tool(tool, args.clone()).await.unwrap()
             } else {
                 decode_tool_result(
+                    tool,
                     &client
                         .raw_rpc("tools/call", json!({"name":tool,"arguments":args}))
                         .await
@@ -2844,6 +2874,7 @@ mod tests {
                 client.call_tool(tool, args.clone()).await.unwrap()
             } else {
                 decode_tool_result(
+                    tool,
                     &client
                         .raw_rpc("tools/call", json!({"name":tool,"arguments":args}))
                         .await
@@ -3180,6 +3211,7 @@ mod tests {
                 client.call_tool(tool, arguments.clone()).await.unwrap()
             } else {
                 decode_tool_result(
+                    tool,
                     &client
                         .raw_rpc("tools/call", json!({"name":tool,"arguments":arguments}))
                         .await
@@ -3339,6 +3371,7 @@ mod tests {
                 client.call_tool(tool, arguments.clone()).await.unwrap()
             } else {
                 decode_tool_result(
+                    tool,
                     &client
                         .raw_rpc("tools/call", json!({"name":tool,"arguments":arguments}))
                         .await
@@ -3601,16 +3634,25 @@ mod tests {
                 1,
             )
             .unwrap_err(),
-            decode_tool_result(&json!({ "isError": true,
-                "content": [{ "type": "text", "text": "tool failed" }] }))
+            decode_tool_result(
+                "get",
+                &json!({ "isError": true,
+                "content": [{ "type": "text", "text": "tool failed" }] }),
+            )
             .unwrap_err(),
             decode_rpc_response(json!({ "jsonrpc": "1.0", "id": 1, "result": {} }), 1).unwrap_err(),
             decode_rpc_response(json!({ "jsonrpc": "2.0", "id": 2, "result": {} }), 1).unwrap_err(),
-            decode_tool_result(&json!({ "isError": true,
-                "content": [{ "type": "text", "text": "invalid database ID" }] }))
+            decode_tool_result(
+                "get",
+                &json!({ "isError": true,
+                "content": [{ "type": "text", "text": "invalid database ID" }] }),
+            )
             .unwrap_err(),
-            decode_tool_result(&json!({ "content": [{ "type": "image", "data": "?" }] }))
-                .unwrap_err(),
+            decode_tool_result(
+                "get",
+                &json!({ "content": [{ "type": "image", "data": "?" }] }),
+            )
+            .unwrap_err(),
         ] {
             assert!(!is_availability(error.as_ref()), "{error}");
         }
@@ -3667,21 +3709,61 @@ mod tests {
     }
 
     #[test]
+    fn core_cooldown_hint_requires_a_direct_bounded_core_tool_refusal() {
+        let mut reply = json!({"isError":true, "content":[{"type":"text","text":"cold work is rate limited; retry \"core\" in 800 ms"}]});
+        let check = |tool: &str, result: &Value, expected| {
+            let error = decode_tool_result(tool, result).unwrap_err();
+            assert_eq!(classify_error(error.as_ref()), ClientErrorClass::Tool);
+            assert!(!is_availability(error.as_ref()));
+            assert_eq!(core_retry_after_ms(error.as_ref()), expected);
+        };
+        check("core", &reply, None); // Even a matching display message is not a hint.
+        for value in [
+            json!(0),
+            json!(1001),
+            json!(-1),
+            json!("9"),
+            json!(true),
+            json!(0.9),
+        ] {
+            reply["_meta"][CORE_RETRY_AFTER_MS] = value;
+            check("core", &reply, None);
+        }
+        for ms in [1, 800, 1000] {
+            reply["_meta"][CORE_RETRY_AFTER_MS] = json!(ms);
+            check("core", &reply, Some(ms));
+            for other in ["databases", "status", "save"] {
+                check(other, &reply, None);
+            }
+        }
+        reply["structuredContent"] = json!({});
+        check("core", &reply, None);
+        reply.as_object_mut().unwrap().remove("structuredContent");
+        reply["content"] = json!([]);
+        check("core", &reply, None);
+    }
+
+    #[test]
     fn tool_result_requires_unambiguous_json_and_propagates_error() {
         assert_eq!(
             decode_tool_result(
+                "get",
                 &json!({ "content": [{ "type": "text", "text": "{\"x\":1}" }], "isError": false })
             )
             .unwrap(),
             json!({ "x": 1 })
         );
         assert!(
-            decode_tool_result(&json!({ "content": [{ "type": "text", "text": "not json" }] }))
-                .is_err()
+            decode_tool_result(
+                "get",
+                &json!({ "content": [{ "type": "text", "text": "not json" }] })
+            )
+            .is_err()
         );
-        assert!(decode_tool_result(&json!({ "content": [{ "type": "text", "text": "{}" }, { "type": "text", "text": "{}" }] })).is_err());
+        assert!(decode_tool_result("get", &json!({ "content": [{ "type": "text", "text": "{}" }, { "type": "text", "text": "{}" }] })).is_err());
         assert!(
             decode_tool_result(
+                "get",
                 &json!({ "content": [{ "type": "text", "text": "failed" }], "isError": true })
             )
             .is_err()

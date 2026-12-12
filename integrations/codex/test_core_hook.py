@@ -242,6 +242,7 @@ class CoreHookTests(unittest.TestCase):
 
     def test_supported_sources_and_other_events_subagents_noop_before_config_read(self):
         section = core_hook._unavailable({"scope": "global", "db": "user"})
+        self.assertIn("fork", core_hook.SOURCES)
         for source in core_hook.SOURCES:
             with self.subTest(source=source), patch("core_hook.collect_core", return_value=[section]) as collect:
                 result = core_hook.handle_event({**self.event, "source": source}, self.write_config())

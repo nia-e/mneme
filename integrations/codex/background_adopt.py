@@ -228,7 +228,11 @@ def _reader(raw, host):
             or not isinstance(data.get("fence"), str) or len(data["fence"]) not in (0, 32)
             or not isinstance(data.get("prior"), str) or len(data["prior"].encode()) > 360
             or not isinstance(data.get("emitted"), list) or len(data["emitted"]) > 32
-            or "worker_pid" not in data or "worker_identity" not in data):
+            or "worker_pid" not in data):
+        raise AdoptionError("invalid_reader_state")
+    # Before 06de5aa, Codex v2 stored only the PID. Do not invent a
+    # witness: _quiescent must refuse a live or unverifiable PID.
+    if "worker_identity" not in data and data["schema"] != "mneme.codex-reader.state.v2":
         raise AdoptionError("invalid_reader_state")
     for key in ("active", "pending", "inflight", "reservation", "ready"):
         if key not in data or data[key] is not None and not isinstance(data[key], dict):
@@ -432,7 +436,9 @@ def _quiescent(reader):
         if identity is not None:
             raise AdoptionError("invalid_worker_identity")
         return
-    if type(pid) is not int or pid <= 0 or identity is not None and not isinstance(identity, dict):
+    # Apply is Unix-only. Out-of-range pid_t values are not proof of death.
+    if (type(pid) is not int or not 0 < pid <= 0x7fff_ffff
+            or identity is not None and not isinstance(identity, dict)):
         raise AdoptionError("invalid_worker_identity")
     if host_process.process_alive(pid) is False:
         return

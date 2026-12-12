@@ -303,6 +303,15 @@ manages that owner; `print-launchd` emits a template. Optional `token_env` names
 an existing environment variable, never a token value. Global and project owners
 need separate state directories and ports.
 
+An optional `database_id` checks the ready catalog. With `"pin_on_start": true`
+it also becomes an explicit `mneme-mcp --expected-db-id ALIAS=ULID` binding.
+This requires a matching binary and a complete database/body pair. New native
+project installs (revision 48) use both checks; retained plans keep their
+original command line. The service records the guarded binding separately so an
+older helper cannot mistake a pinned process for stale state. Do not mix
+versions in a service directory or change the launch contract under a running
+owner. Stop it with the original helper and config first.
+
 ### A remote global store through a loopback forward
 
 A connect-only service config reaches an existing owner without starting or
@@ -376,8 +385,15 @@ needs a selected default profile/library and live owner identity verification.
 
 Always-loaded core is optional and separately configured. The passive core hook
 loads global `user` core, then the current allowlisted project's `project` core
-on startup, resume, clear and compact. It does not search, start owners or save
+on startup, resume, root fork, clear and compact. It does not search, start owners or save
 memories. A missing owner is reported as unavailable, not empty.
+
+If a native owner just finished other whole-store work and returns a
+[core cooldown hint](../../docs/cli-and-mcp.md#core-and-the-whole-store-cooldown),
+the hook may wait up to one second and try that read **once** more. This uses
+the original time and byte limits, rechecks selection and owner identity, and
+does not repeat an optional contradiction notice request. A busy owner or an
+older owner without the hint can still yield incomplete core delivery.
 
 Save a private config such as:
 
@@ -397,7 +413,7 @@ Save a private config such as:
 
 Use `projects: []` for global-only context. Register the pinned
 `core_hook.py --config /absolute/private/core.json` as a `SessionStart` command
-for those four sources, and review it through Codex hook trust. The global path
+for those five sources, and review it through Codex hook trust. The global path
 must match its service; project services must select that root's
 `.mneme/codex-memory.db`. Loading has a twelve-second outer watchdog and an
 18 KiB output bound. Give the Codex hook at least fifteen seconds so its own
@@ -445,9 +461,16 @@ and database must match. Connect-only or foreign owners are not supported here.
 Add these options to `prepare` for background task-shaped recall:
 
 ```sh
---recall-mode async --reader-model gpt-6.1-sol \
+--recall-mode async --reader-model gpt-6.2-sol \
 --librarian-effort medium
 ```
+
+New project, registry and misc setups use `gpt-6.2-sol` at medium effort unless
+configured otherwise. An explicit `gpt-6.1-sol` pin stays exact; an unavailable
+model does not trigger a retry with a different model. When upgrading a native
+setup, update the hook helpers and `mnemed` together. If older helpers still
+require `gpt-6.1-sol`, pin that model in the user's `[background]` table until
+the helpers are replaced. Reacquire the native selection in a fresh session.
 
 The reader defaults to `codex` on the hook process's `PATH`, resolved whenever a
 fresh reader process starts. The generated adapter keeps `"reader_codex": "codex"`
@@ -505,6 +528,12 @@ work, a background assessor may save one scoped lesson, open possibility or
 episode—or nothing. It uses selected session messages and tool results, not a transcript archive.
 Uncertain writes remain unresolved rather than being replayed automatically.
 Recording does not automatically merge memories, forget nodes or edit core.
+
+Root forks receive startup context, but their inherited history is not new work.
+Like a resume without a previous checkpoint, a new fork's first observed prompt
+establishes a recording baseline. Subagent sessions are excluded. The recorder
+omits agent-to-agent messages and host tool/configuration updates. Confirmed
+code-mode sends count as non-final assistant statements, not user instructions.
 
 #### Shared tags and background upkeep
 
@@ -644,7 +673,7 @@ python3 integrations/codex/workshop_config.py \
 
 This emits config and source hashes only. It does not install hooks or contact
 an owner. Deployment must copy the pinned programs/config and register/review
-the hooks separately. The generated policy uses `gpt-6.1-sol`, medium effort and
+the hooks separately. The generated policy uses `gpt-6.2-sol`, medium effort and
 automatic recording. Nested project/private/isolated boundaries are excluded.
 A workshop reminder-only configuration instead uses `memory_scope: "workshop"`
 and `recall_mode: "reminder"`; it never provisions storage.
@@ -756,6 +785,13 @@ python3 /absolute/runtime/registry_config.py prepare-native \
 Review the proposal and save its `hook_config` at the named hook-config path.
 The `stable_runtime` fields identify the inputs for staging. Preparation creates
 no launcher, config or trust grant; native selection may read discovery metadata.
+
+For boot-time packaging or a disconnected setup preview, add `--offline` to
+`prepare-native`. This checks the local declarations with `config inspect
+--offline` and returns `selection: null`, even with a warm cache. Invalid or
+missing configuration still refuses. A successful preview proves neither owner
+availability nor authorization. The installed hooks acquire their own selection
+when invoked; there is no offline fallback to a different store.
 
 ```sh
 python3 /absolute/runtime/stable_hooks.py prepare \

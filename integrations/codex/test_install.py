@@ -47,6 +47,11 @@ class InstallTests(unittest.TestCase):
         old['plan_sha256'] = install.plan_hash(old)
         install.validate_plan(old)
         self.assertEqual(install.runtime_configs(old)[0]['binary'], str(self.prefix / 'bin/mneme-mcp'))
+        # A retained helper that accepted only 6.1 cannot run the new model.
+        old['reader_model'] = 'gpt-6.2-sol'
+        old['plan_sha256'] = install.plan_hash(old)
+        with self.assertRaisesRegex(ValueError, 'supported reader model'):
+            install.validate_plan(old)
         # Payloads are still independently reviewed bytes, not launch selectors.
         native = next(row for row in current['files'] if row['destination'] == 'bin/mneme-mcp')
         self.assertEqual(native['sha256'], install.digest((self.sources / 'mneme-mcp').read_bytes()))
@@ -178,8 +183,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(install.V38_DESTINATIONS, (*install.V36_DESTINATIONS, ("lib/packet_accounting.py", False)))
         self.assertEqual(install.DESTINATIONS, (*install.V36_DESTINATIONS,
             *(("lib/" + name, False) for name in ("background_state.py", "background_policy.py", "background_adopt.py", "background_config.py"))))
-        self.assertEqual(install.CONFIG_REVISION, 46)
-        self.assertEqual(install.EXISTING_SERVICE_REVISION, 47)
+        self.assertEqual(install.CONFIG_REVISION, 48)
+        self.assertEqual(install.EXISTING_SERVICE_REVISION, 49)
 
     def test_genuine_revision30_inventory_and_old_plans_do_not_gain_review_module(self):
         fixture = json.loads(Path(__file__).with_name("fixtures").joinpath(
@@ -1152,11 +1157,12 @@ assert not (root / 'packet_accounting.py').exists()
         command = [sys.executable, install.__file__, 'prepare',
             '--project-root', str(self.project), '--prefix', str(self.prefix),
             '--mnemed', str(self.sources / 'mnemed'), '--mcp', str(self.sources / 'mneme-mcp'),
-            '--recall-mode', 'async', '--reader-model', 'gpt-6.1-sol', '--output', str(output)]
+            '--recall-mode', 'async', '--reader-model', 'gpt-6.2-sol', '--output', str(output)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         plan = json.loads(output.read_text())
         self.assertEqual(plan['reader_codex'], 'codex')
+        self.assertEqual(install.runtime_configs(plan)[1]['reader_model'], 'gpt-6.2-sol')
         self.assertNotIn('reader_codex_sha256', install.runtime_configs(plan)[1])
         self.assertFalse(self.prefix.exists())
 

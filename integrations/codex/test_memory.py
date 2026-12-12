@@ -221,8 +221,14 @@ class MemoryTests(unittest.TestCase):
                  "nodes_truncated": False, "bodies_truncated": False,
                  "body_bytes_limit": memory.MAX_CORE_BODY_BYTES}
         self.assertEqual(memory._core_response(valid), valid)
+        # A stored core node may have more tags than a new capture accepts.
+        tags = ["core", "x" * 256, *(f"topic-{i}" for i in range(62))]
+        full = {**valid, "nodes": [{**node, "tags": tags}]}
+        self.assertEqual(memory._core_response(full), full)
         for bad in ({**valid, "total": 2},
                     {**valid, "nodes": [{**node, "tags": ["other"]}]},
+                    {**valid, "nodes": [{**node, "tags": [*tags, "extra"]}]},
+                    {**valid, "nodes": [{**node, "tags": ["core", "é" * 129]}]},
                     {**valid, "nodes": [{**node, "body": "x" * 9000}]}):
             with self.subTest(bad=bad), self.assertRaises(memory.BridgeError):
                 memory._core_response(bad)

@@ -13,6 +13,8 @@ fn config() -> Config {
 fn frozen_snapshot() -> SelectionSnapshot {
     let mut config = config();
     config.workspace.profile = Some("private".into());
+    // The historical digest includes its exact model, not today's default.
+    config.background.model = Some("gpt-6.1-sol".into());
     config.background.enabled = false;
     let mut dormant = config.stores["memory"].clone();
     dormant.id = "01M3XW4C1X5E4YW0Q7Q6V5Y4XH".into();
@@ -48,6 +50,46 @@ fn snapshot_json_and_digest_match_the_pre_refactor_contract() {
     let decoded: SelectionSnapshot =
         serde_json::from_str(include_str!("fixtures/selection_contract.json")).unwrap();
     assert_eq!(decoded, snapshot);
+}
+
+#[test]
+fn background_model_defaults_and_pins_stay_user_owned_on_both_overlay_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("memory.toml");
+    let project = dir.path().join(".mneme/memory.toml");
+    std::fs::create_dir(project.parent().unwrap()).unwrap();
+    for (device, overlay, expected) in [
+        ("", "", Some("gpt-6.2-sol")),
+        ("", "model='gpt-6.1-sol'", Some("gpt-6.2-sol")),
+        (
+            "model='gpt-6.1-sol'",
+            "model='gpt-6.2-sol'",
+            Some("gpt-6.1-sol"),
+        ),
+        ("", "model='project-choice'", None),
+        ("", "effort='high'", None),
+    ] {
+        let device = format!("schema='mneme.config.v1'\n[background]\n{device}");
+        let overlay = format!("schema='mneme.config.v1'\n[background]\n{overlay}");
+        std::fs::write(&user, &device).unwrap();
+        std::fs::write(&project, &overlay).unwrap();
+        let direct = Config::parse(&device)
+            .unwrap()
+            .merge_project(Config::parse_overlay(&overlay).unwrap(), dir.path());
+        let workspace = select_workspace(&user, dir.path(), None).map(|s| s.config);
+        for result in [direct, workspace] {
+            if let Some(model) = expected {
+                let background = result.unwrap().background;
+                assert_eq!(background.model.as_deref(), Some(model));
+                assert_eq!(background.effort.as_deref(), Some("medium"));
+            } else {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "project overlay cannot replace user model/effort or read_default"
+                );
+            }
+        }
+    }
 }
 
 #[test]

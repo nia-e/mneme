@@ -771,3 +771,5 @@ impl RouterServer {
 #[cfg(test)]
 #[path = "router_server_tests.rs"]
 mod tests;
+#[cfg(all(test, feature = "http"))]
+pub(crate) use tests::http_tests::mock_read_owner;

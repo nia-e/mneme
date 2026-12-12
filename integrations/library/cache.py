@@ -34,6 +34,7 @@ MIB = 1024 * 1024
 MAX_RECEIPTS = 128
 MAX_SCAN_FILES = 500_000
 MAX_DEMAND = 64 * 1024
+DEMAND_AGE_SECS = 86_400  # mneme.cache-demand.v1; native cache plan remains authoritative.
 ARCHIVE_OVERHEAD = 2 * MIB
 EXPORT_SCHEMA = "mneme.cache-export-request.v1"
 
@@ -404,6 +405,7 @@ def once(config_path):
     _private_directory(cp.parent)
     with _single_worker(config_path):
         demands = []
+        expired = set()
         invalid = count = 0
         for path in demand_dir.iterdir():
             if path.suffix != ".json":
@@ -412,9 +414,17 @@ def once(config_path):
             if count > MAX_RECEIPTS:
                 raise Error("cache demand inventory exceeds bound")
             try:
-                _private_json(path, MAX_DEMAND)
+                record = _private_json(path, MAX_DEMAND)
                 library._component(path.stem, "demand identity")
                 demands.append(path)
+                # Do not spin up a native planner every minute for a hint
+                # that only a new owner read can renew. Never unlink the hint:
+                # its writer may already have published a replacement.
+                if (isinstance(record, dict) and record.get("schema") == "mneme.cache-demand.v1"
+                        and record.get("db_id") == path.stem
+                        and type(record.get("observed_at_unix_secs")) is int
+                        and 0 <= record["observed_at_unix_secs"] <= int(time.time()) - DEMAND_AGE_SECS):
+                    expired.add(path)
             except (Error, OSError):
                 invalid += 1
         state_path = cp.parent / "cache-population.json"
@@ -429,7 +439,7 @@ def once(config_path):
             _deadline(deadline)
             examined += 1
             previous = state.get(demand.stem, {})
-            if int(time.time()) - previous.get("attempted_at", 0) < 60:
+            if demand in expired or int(time.time()) - previous.get("attempted_at", 0) < 60:
                 skipped += 1
                 continue
             transfer_attempted = False
@@ -439,6 +449,9 @@ def once(config_path):
                 peer = next((peer for peer in config["peers"] if plan["owner"]["url"] in peer["owner_urls"]), None)
                 if peer is None or not any(p.get("device_id") == peer["device_id"] for p in publisher["peers"]):
                     raise Error("cache owner has no pinned authenticated peer")
+                # Avoid a doomed cold snapshot. receive repeats this check with
+                # the authenticated descriptor under the publication lock.
+                library._check_descriptor_claim(catalog, peer["device_id"], "store_" + plan["db_id"], plan["db_id"])
                 repair_stale = (previous.get("result") in ("in_progress", "deferred")
                                 and previous.get("phase") in ("publication", "serving"))
                 if _fresh(config, catalog, plan, peer["device_id"], deadline, local["device_id"],

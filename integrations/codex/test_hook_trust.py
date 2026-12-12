@@ -104,6 +104,7 @@ class HookTrustTests(unittest.TestCase):
             recording_mode="automatic", existing_service_config=owner_path)
         if revision is not None:
             plan["config_revision"] = revision
+            plan["reader_model"] = "gpt-6.1-sol"
             plan["python"] = sys.executable
             plan = retained_v38_plan(plan)
             plan["plan_sha256"] = install.plan_hash(plan)

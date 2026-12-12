@@ -63,7 +63,10 @@ fn capability_profile_defaults_and_feedback_compatibility_are_explicit() {
     ));
     assert_eq!(
         enabled.into_databases(),
-        vec![("project".into(), PathBuf::from("/tmp/mneme-project"))]
+        vec![OwnerDatabase::unpinned(
+            "project".into(),
+            "/tmp/mneme-project".into()
+        )]
     );
 
     let explicit = owner(

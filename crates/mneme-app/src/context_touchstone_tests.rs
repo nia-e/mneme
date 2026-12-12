@@ -158,6 +158,49 @@ async fn forward_material_and_reverse_annotations_do_not_recurse() {
     );
 }
 #[tokio::test]
+async fn direct_and_referrer_origins_share_one_projection_in_either_rank_order() {
+    // Three rows fit the direct reference budget but not if we size them
+    // with the longer reverse origin first. Only the first target is a hit.
+    let targets: Vec<_> = (1..=3)
+        .map(|n| snapshot(n, &"x".repeat(35), "inline://target"))
+        .collect();
+    let annotation = record(10, targets.clone());
+    for anchors in [[id(1), id(10)], [id(10), id(1)]] {
+        let r = reader(vec![annotation.clone()], targets.clone());
+        // One catalog, two owner probes, two referrer pages, three health reads.
+        let result = compose_touchstones(
+            &r,
+            &anchors,
+            &anchors,
+            8,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        let view = &result.views[&id(10)];
+        assert_eq!(
+            view.origins,
+            [
+                TouchstoneOrigin::Direct,
+                TouchstoneOrigin::Referrer { anchor_id: id(1) }
+            ]
+        );
+        assert_eq!(view.references.len(), 3);
+        assert!(result.incoming.is_empty());
+        assert!(!result.coverage.partial());
+        assert_eq!(result.coverage.reads(), 8);
+        assert_eq!(result.coverage.record_reads, 2);
+        assert_eq!(result.coverage.anchors_examined, 2);
+        let calls = r.calls.lock().unwrap();
+        assert_eq!(calls.len(), 8);
+        assert_eq!(
+            calls.iter().filter(|&&c| c == ("record", id(10))).count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
 async fn missing_changed_and_body_only_edits_keep_historical_material() {
     let old = snapshot(1, "Old summary", "inline://old");
     let same_body_changed = snapshot(2, "Same summary", "inline://oldbody");

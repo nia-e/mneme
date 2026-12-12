@@ -22,6 +22,8 @@ pub(crate) struct Options {
     pub alias: &'static str,
     /// Delay only the discovery result, interruptible when the fixture is dropped.
     pub response_delay: Duration,
+    /// Simulate an owner that responds to tools but stalls during shutdown.
+    pub delete_delay: Duration,
     /// Inflate tools/list, independently of the mutable discovery document.
     pub catalog_padding_bytes: usize,
 }
@@ -36,6 +38,7 @@ impl Default for Options {
             database_state: "open",
             alias: "project",
             response_delay: Duration::ZERO,
+            delete_delay: Duration::ZERO,
             catalog_padding_bytes: 0,
         }
     }
@@ -44,6 +47,7 @@ impl Default for Options {
 pub(crate) struct Fixture {
     pub url: String,
     pub initialize_calls: Arc<AtomicUsize>,
+    pub delete_calls: Arc<AtomicUsize>,
     /// Number of discovery_catalog calls, including calls whose response times out.
     pub calls: Arc<AtomicUsize>,
     pub catalog_calls: Arc<AtomicUsize>,
@@ -65,6 +69,7 @@ impl Fixture {
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let initialize_calls = Arc::new(AtomicUsize::new(0));
+        let delete_calls = Arc::new(AtomicUsize::new(0));
         let calls = Arc::new(AtomicUsize::new(0));
         let catalog_calls = Arc::new(AtomicUsize::new(0));
         let database_calls = Arc::new(AtomicUsize::new(0));
@@ -72,6 +77,7 @@ impl Fixture {
         let document = Arc::new(Mutex::new(document));
         let stop = Arc::new(AtomicBool::new(false));
         let server_initialize_calls = initialize_calls.clone();
+        let server_delete_calls = delete_calls.clone();
         let server_calls = calls.clone();
         let server_catalog_calls = catalog_calls.clone();
         let server_database_calls = database_calls.clone();
@@ -99,6 +105,13 @@ impl Fixture {
                     continue;
                 };
                 let result = match msg["method"].as_str() {
+                    Some("fixture/delete") => {
+                        server_delete_calls.fetch_add(1, Ordering::Relaxed);
+                        if !delay(options.delete_delay, &server_stop) {
+                            break;
+                        }
+                        None
+                    }
                     Some("initialize") => {
                         server_initialize_calls.fetch_add(1, Ordering::Relaxed);
                         Some(json!({
@@ -163,6 +176,7 @@ impl Fixture {
         Self {
             url,
             initialize_calls,
+            delete_calls,
             calls,
             catalog_calls,
             database_calls,
@@ -257,6 +271,12 @@ fn read_request(stream: &mut TcpStream, stop: &AtomicBool) -> Option<Value> {
         if framing.is_none() {
             if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
                 let end = end + 4;
+                if bytes.starts_with(b"DELETE ") {
+                    assert!(String::from_utf8_lossy(&bytes[..end]).lines().any(|line| {
+                        line.eq_ignore_ascii_case("mcp-session-id: discovery-fixture")
+                    }));
+                    return Some(json!({"method":"fixture/delete"}));
+                }
                 let size = String::from_utf8_lossy(&bytes[..end])
                     .lines()
                     .filter_map(|line| line.split_once(':'))

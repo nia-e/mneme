@@ -20,7 +20,7 @@ impl PreparedSave {
             .get("db")
             .and_then(Value::as_str)
             .ok_or("save field `db` must be a string")?;
-        if db.is_empty() || db.len() > 256 || db.trim() != db || db.chars().any(char::is_control) {
+        if !crate::valid_owner_alias(db) {
             return Err(
                 "save field `db` must be 1..=256 UTF-8 bytes, trimmed, without controls".into(),
             );

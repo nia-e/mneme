@@ -47,9 +47,11 @@ new sessions can create the new format normally.
    cutover mechanism and retire old workers without assuming a stale PID is safe
    to kill. Check every selected session's reader/worker and old recording locks.
    The adopter acquires these locks and checks worker identity itself; it does not
-   stop actors. Retained cached entrypoints must either route to the new runtime
-   or remain fenced from converted state. Do not restart memory owners for this
-   helper-state change.
+   stop actors. Early Codex v2 readers stored only a worker PID. For those files
+   a live or unverifiable PID blocks adoption, even if it may have been reused.
+   Never clear it by hand to make adoption pass. Retained cached entrypoints must
+   either route to the new runtime or remain fenced from converted state. Do not
+   restart memory owners for this helper-state change.
 3. **Preserve the recovery set.** Keep the old runtime, selectors and exact config
    preimages, main lifecycle checkpoints, existing session-activity files and
    private recording evidence. For each session, the adopter will durably back up

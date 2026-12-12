@@ -18,9 +18,9 @@ can record advisory findings, but cannot silently merge or supersede memories.
 See the `mneme` skill for the tool reference.
 
 MCP status, contradiction triage, and merge-candidate listing are `read-only`.
-Flagging a contradiction and ordinary retagging are available to `curator`;
-summary/body edits, adjudication, merge, maintenance and forget require `operator`.
-Either tag set containing `core` also requires operator. Capability does not grant
+A `curator` can flag contradictions, edit note summaries and bodies, and replace
+tags while preserving `core` membership. Adding or removing `core`, adjudication,
+merge, maintenance and forget require `operator`. Capability does not grant
 authority to change content or scope.
 
 Use the selected existing owner first, through MCP or the owner-routed ordinary

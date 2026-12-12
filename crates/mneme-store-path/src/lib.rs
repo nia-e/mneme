@@ -39,10 +39,15 @@ const LEGACY_FILE: &str = "memory.json";
 /// it would let two contenders lock different inodes under the same pathname.
 /// Publication code must acquire this lease too, before its last absence check,
 /// so a normal frontend cannot create the conventional path during activation.
+///
+/// The lease is process-local: after a fork the child must not use inherited
+/// databases or leases. Reopen through normal admission after exec.
 #[derive(Debug)]
 pub struct StoreLease {
     #[cfg(any(unix, windows))]
     file: File,
+    #[cfg(unix)]
+    owner_pid: u32,
     #[cfg(unix)]
     parent: File,
     #[cfg(windows)]
@@ -58,6 +63,22 @@ pub struct StoreLease {
     parent_identity: windows::FileIdentity,
     #[cfg(windows)]
     lock_identity: windows::FileIdentity,
+}
+
+#[cfg(unix)]
+impl Drop for StoreLease {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+
+        // A concurrent spawn keeps our open file description until exec,
+        // even with O_CLOEXEC. Release the flock on the final owner drop;
+        // never let a forked child explicitly unlock its parent's lease.
+        if self.owner_pid == std::process::id() {
+            // SAFETY: this is the same live descriptor used for LOCK_EX.
+            // On failure, ordinary close still releases the last reference.
+            let _ = unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
 }
 
 impl StoreLease {
@@ -107,17 +128,18 @@ impl StoreLease {
                 ));
             }
 
-            require_parent_identity(&parent_path, &parent, parent_identity)?;
-            require_named_lease_identity(&path, &file, lock_identity)?;
-
-            Ok(Self {
+            let lease = Self {
                 file,
+                owner_pid: std::process::id(),
                 parent,
                 lock_path: path,
                 parent_path,
                 parent_identity,
                 lock_identity,
-            })
+            };
+            require_parent_identity(&lease.parent_path, &lease.parent, parent_identity)?;
+            require_named_lease_identity(&lease.lock_path, &lease.file, lock_identity)?;
+            Ok(lease)
         }
 
         #[cfg(windows)]
@@ -138,6 +160,13 @@ impl StoreLease {
     /// Mutation APIs use this as a capability check rather than trusting a
     /// comment that callers happened to acquire some lease.
     pub fn require_guards(&self, database: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        if self.owner_pid != std::process::id() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "an inherited store lease cannot guard another process; reopen after exec",
+            ));
+        }
         reject_multiply_linked_database(database)?;
         let expected = store_lock_path(database)?;
         if expected != self.lock_path {
@@ -1545,6 +1574,40 @@ mod tests {
         lease.require_guards(&database).unwrap();
         drop(lease);
         fs::remove_file(lock).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pre_exec_descriptor_cannot_extend_a_released_lease() {
+        let scratch = Scratch::new();
+        let database = scratch.0.join(DATABASE_FILE);
+        let lease = StoreLease::acquire(&database).unwrap();
+        // dup and fork both retain the same open file description. Reproduce
+        // the pre-exec overlap deterministically, without forking the harness.
+        let inherited = lease.file.try_clone().unwrap();
+        drop(lease);
+        let next = StoreLease::acquire(&database).unwrap();
+        drop(inherited);
+        let busy = StoreLease::acquire(&database).unwrap_err();
+        assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+        next.require_guards(&database).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_lease_neither_guards_nor_unlocks_a_live_owner() {
+        let scratch = Scratch::new();
+        let database = scratch.0.join(DATABASE_FILE);
+        let mut inherited = StoreLease::acquire(&database).unwrap();
+        let owner = inherited.file.try_clone().unwrap();
+        // Exercise the post-fork branch without running Rust in a fork child.
+        inherited.owner_pid = std::process::id().wrapping_add(1);
+        let error = inherited.require_guards(&database).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        drop(inherited);
+        let busy = StoreLease::acquire(&database).unwrap_err();
+        assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+        drop(owner);
     }
 
     #[cfg(unix)]

@@ -27,11 +27,7 @@ impl PreparedConcern {
             .ok_or("concern arguments must be an object")?;
         if let Some(db) = object.get("db") {
             let db = db.as_str().ok_or("concern field `db` must be a string")?;
-            if db.is_empty()
-                || db.len() > 256
-                || db.trim() != db
-                || db.chars().any(char::is_control)
-            {
+            if !crate::valid_owner_alias(db) {
                 return Err(
                     "concern field `db` must be 1..=256 UTF-8 bytes, trimmed, without controls"
                         .into(),

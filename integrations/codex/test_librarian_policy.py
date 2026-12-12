@@ -2,9 +2,17 @@
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 import unittest
-from librarian_policy import EFFORTS, MODEL, LibrarianBudget, resolve
+from librarian_policy import EFFORTS, MODEL, LibrarianBudget, native_settings, resolve
 
 class PolicyTests(unittest.TestCase):
+    def test_native_defaults_and_exact_pins(self):
+        self.assertEqual(MODEL, "gpt-6.2-sol")
+        for background in ({}, {"model": None, "effort": None}):
+            self.assertEqual(native_settings(background), ("gpt-6.2-sol", "medium"))
+        for model in ("gpt-6.1-sol", "gpt-6.2-sol"):
+            budget = resolve({"reader_model": model, "librarian_effort": "low"})
+            self.assertEqual((budget.model, budget.effort), (model, "low"))
+
     def test_shared_read_ceiling_preserves_per_operation_work_envelopes(self):
         expected=[(8192,2048,10,524288,10000),(12288,4096,15,524288,20000),(24576,8192,20,524288,40000)]
         for effort,values in zip(EFFORTS,expected):

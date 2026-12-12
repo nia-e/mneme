@@ -301,6 +301,49 @@ class CacheBoundaryTests(unittest.TestCase):
             service.assert_not_called()
         self.assertEqual(self.catalog.read_bytes(), old)
 
+    def test_owner_change_requires_explicit_catalog_migration_even_for_trusted_peer(self):
+        old = self.seed_old_generation()
+        publisher_path = library._publisher_path(self.config)
+        publisher = json.loads(publisher_path.read_bytes())
+        publisher["peers"].append({"device_id": "replacement"})
+        private_json(publisher_path, publisher)
+        self.worker["peers"][0]["device_id"] = "replacement"
+        private_json(self.worker_config, self.worker)
+        _, plan = self.demand()
+        raw = self.archive(self.request(), owner="replacement")
+        with patch.object(library, "_service_command") as service, \
+                patch.object(cache, "_plan", return_value=plan), patch.object(cache, "_fetch") as fetch:
+            result = cache.once(self.worker_config)
+            self.assertEqual((result["result"], result["transfers"]), ("deferred", 0))
+            fetch.assert_not_called()
+            # The receiver must enforce this again under the catalog lock.
+            with self.assertRaisesRegex(library.LibraryError, "identity conflict"):
+                library.receive(self.config, raw, authenticated_peer="replacement")
+            service.assert_not_called()
+        self.assertEqual(self.catalog.read_bytes(), old)
+        self.assertFalse((self.local / "library-replicas" / "replacement").exists())
+        self.assertEqual(len(library.serving_registry(self.config)), 1)
+
+    def test_expired_demand_is_retained_without_repeated_plans_and_reuse_renews_it(self):
+        path, plan = self.demand()
+        receipt = json.loads(path.read_bytes())
+        private_json(path, dict(receipt, observed_at_unix_secs=self.now - 86400))
+        old = path.read_bytes()
+        with patch.object(cache.time, "time", return_value=self.now), \
+                patch.object(cache, "_plan", return_value=plan) as native, \
+                patch.object(cache, "_fetch", side_effect=self.fetch_archive) as fetch, \
+                patch.object(library, "_service_command"):
+            for _ in range(2):
+                result = cache.once(self.worker_config)
+                self.assertEqual((result["result"], result["skipped"]), ("idle", 1))
+            native.assert_not_called()
+            fetch.assert_not_called()
+            self.assertEqual(path.read_bytes(), old)
+            self.assertFalse((self.local / "cache-population.json").exists())
+            private_json(path, receipt)
+            self.assertEqual(cache.once(self.worker_config)["result"], "activated")
+            fetch.assert_called_once()
+
     def test_worker_without_demand_never_plans_or_exports(self):
         for create_empty in (False, True):
             if create_empty:

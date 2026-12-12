@@ -16,14 +16,30 @@ crate for every operation.
 | `mneme-walk` | Constrained read-only traversal and receipt-facing state |
 | `mneme-cozo`, `mneme-body`, `mneme-embed` | Persistence, body and inference adapters |
 | `mneme-store-path` | Shared persistent-path/selector and lease infrastructure |
+| `mneme-config`, `mneme-store-client` | Workspace selection and grants; configured routing, owner identity, operation budgets and source-qualified cache reads |
 | `mneme-library`, `mneme-mcp-client` | Explicit multi-owner read coordination and remote client transport |
 | `mnemed`, `mneme-mcp`, `mneme-tui` | CLI, MCP and interactive presentation |
-| `integrations/codex`, `integrations/workshop` | Harness hooks, librarian orchestration and workshop lifecycle |
+| `integrations/codex`, `integrations/albedo`, `integrations/workshop` | Harness hooks, opt-in project recall, librarian orchestration and workshop lifecycle |
 | `mneme-eval`, `mneme-vsa` | Evaluation and isolated projection research |
 
 The key constraint is semantic ownership: frontends must not independently
 reconstruct the same operation. A module extraction should remove a responsibility
 from its old owner, not merely hide a dependency cycle in another file.
+
+## Where a configured read goes
+
+The CLI and configured MCP router select a workspace through `mneme-config`
+and use `mneme-store-client` to reach the existing owner. The selection digest
+binds routing and grants. The database ID identifies the intended store. The
+owner's filesystem lease excludes another local writer. None of those proves
+that a second machine has stopped writing to an older copy. Moving authority
+requires [fencing the previous owner](maintenance-handoff.md), not just changing
+an endpoint.
+
+An adapter that cannot carry a replica's exact source through to its consumer
+must request the canonical owner. Similarly, a short-lived bridge call owns
+its transport session, not the database: close that session within its budget,
+without releasing the store or displacing a long-lived peer.
 
 ## Internal contracts and where to find them
 
@@ -110,6 +126,13 @@ model-generated, nor make the complete integration inference-free.
 Resource accounting must include physical backend work and repeated calls, not
 just returned nodes. The [memory-model reference](memory-model.md)
 records public bounds; a task-wide context lease is not implemented.
+
+In particular, `Memory::core` obtains the exact active semantic core set by scanning
+the graph. Limiting the rendered cards does not make this a bounded index read.
+A prefix of the tag sampling index cannot establish either the exact total or
+the canonical ID order. Keep the whole-store gate; a startup reader can use
+the [typed cooldown hint](cli-and-mcp.md#core-and-the-whole-store-cooldown)
+without classifying an error message or weakening admission.
 
 ## Background session state
 

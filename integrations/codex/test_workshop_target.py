@@ -86,6 +86,7 @@ class WorkshopTargetTests(unittest.TestCase):
                 service_config=self.service, database_path=str(self.store), db_id=DB)
         config = prepared['hook_config']
         self.assertEqual(config['reader_codex'], 'codex')
+        self.assertEqual(config['reader_model'], 'gpt-6.2-sol')
         self.assertNotIn('reader_codex_sha256', config)
         self.hook.write_text(json.dumps(config))
         self.assertEqual(hooks._config(self.hook)['reader_codex'], 'codex')

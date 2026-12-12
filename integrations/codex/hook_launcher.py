@@ -52,7 +52,7 @@ def _handle_event(event, config_path, *, reader_background=False, core=False):
     if (not isinstance(event, dict) or event.get("hook_event_name") not in EVENTS
             or hooks._subagent(event) or not hooks._valid_id(event.get("session_id"))):
         return {}
-    if event["hook_event_name"] == "SessionStart" and event.get("source") not in ("startup", "resume", "clear", "compact"):
+    if event["hook_event_name"] == "SessionStart" and event.get("source") not in hooks.CODEX_START_SOURCES:
         return {}
     if core and (reader_background or event["hook_event_name"] != "SessionStart"):
         return {}

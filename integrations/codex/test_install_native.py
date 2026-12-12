@@ -36,6 +36,18 @@ class NativeInstallTests(unittest.TestCase):
     def plan(self, **options):
         return self.fixture.prepare(memory_config=self.memory, reader_codex=self.fixture.native("codex"), **options)
 
+    def test_native_reader_preserves_pins_and_rejects_malformed_values_before_install(self):
+        for settings, expected in (({}, "gpt-6.2-sol"), ({"model": "gpt-6.1-sol"}, "gpt-6.1-sol")):
+            self.snapshot["config"]["background"] = settings
+            plan = self.plan()
+            install.validate_plan(plan)
+            self.assertEqual((plan["reader_model"], plan["librarian_effort"]), (expected, "medium"))
+        for settings in ({"model": ""}, {"model": False}, {"model": "unknown"}, {"effort": 0}):
+            self.snapshot["config"]["background"] = settings
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                self.plan()
+        self.assertFalse(self.fixture.prefix.exists())
+
     def test_explicit_native_tool_selectors_survive_native_hook_and_mcp_authoring(self):
         native = str(self.fixture.base / 'selected-mnemed')
         mcp = str(self.fixture.base / 'selected-mcp')
@@ -379,6 +391,36 @@ class NativeInstallTests(unittest.TestCase):
         self.assertEqual(config['reader_codex'], 'codex')
         self.assertNotIn('reader_codex_sha256', config)
         self.assertFalse(Path(args['hook_config_path']).exists())
+
+    def test_offline_device_preview_without_discovery_or_receipt(self):
+        args = self.device_prepare_args()
+        online = registry_config.prepare_native(**args)
+        self.assertEqual(online["selection"], self.snapshot)
+        argv = ["prepare-native", "--offline"]
+        for key, value in args.items():
+            argv.extend(["--" + key.replace("_", "-"), str(value)])
+        report = {"schema": "mneme.config-inspection.v1", "configured": True,
+                  "cache_status": "unavailable", "error": "no frozen discovery receipt"}
+        output = io.StringIO()
+        with patch("store_registry.native_select", side_effect=AssertionError("attempted discovery")), \
+                patch("store_registry.native_bridge", return_value=report) as bridge, redirect_stdout(output):
+            self.assertEqual(registry_config.main(argv), 0)
+        bridge.assert_called_once_with(str(args["native_cli"]), ["inspect", "--config", str(self.memory),
+            "--cwd", str(self.fixture.project), "--offline"])
+        self.assertEqual(json.loads(output.getvalue()), {**online, "selection": None})
+        self.assertFalse(Path(args["hook_config_path"]).exists())
+        self.assertFalse(Path(args["state_dir"]).exists())
+
+    def test_offline_device_preview_requires_positive_native_configuration(self):
+        args = self.device_prepare_args()
+        for report in [None, {"configured": True}, *(
+                {"schema": "mneme.config-inspection.v1", "configured": value}
+                for value in (None, False, 1, "true"))]:
+            with self.subTest(report=report), patch("store_registry.native_bridge", return_value=report):
+                with self.assertRaisesRegex(ValueError, "config inspect"):
+                    registry_config.prepare_native(**args, acquire_selection=False)
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            registry_config.prepare_native(**args, acquire_selection=0)
 
     def test_native_device_and_workspace_adapter_preserve_path_choices(self):
         args = self.device_prepare_args()

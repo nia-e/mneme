@@ -491,7 +491,7 @@ fn inspect_is_existing_current_only_inference_free_and_releases_lease() {
     assert!(!missing.status.success());
     assert!(!fixture.0.join("store.db").exists());
     assert!(!fixture.0.join("store.db-wal").exists());
-    assert!(!fixture.0.join("store.db.bodies").exists());
+    assert!(!fixture.0.join("store.bodies").exists());
     let created = fixture.run(&["--db", "store.db", "capture", "init"]);
     assert!(
         created.status.success(),
@@ -499,6 +499,7 @@ fn inspect_is_existing_current_only_inference_free_and_releases_lease() {
         String::from_utf8_lossy(&created.stderr)
     );
     let before = std::fs::read(fixture.0.join("store.db")).unwrap();
+    assert!(!fixture.0.join("store.bodies").exists());
     let inspect = || fixture.run(&["--json", "--db", "store.db", "capture", "inspect"]);
     let result = inspect();
     assert!(

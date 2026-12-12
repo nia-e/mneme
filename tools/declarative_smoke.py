@@ -43,6 +43,7 @@ import hashlib,json,os,sys,time
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
 import background_state,host_files,host_process,hook_launcher,hooks,reader_worker
+from librarian_policy import MODEL, DEFAULT_EFFORT, resolve
 config_path,cwd,marker=Path(sys.argv[2]),sys.argv[3],Path(sys.argv[4])
 session='declarative-bg-lifecycle'
 start={'hook_event_name':'SessionStart','source':'startup','cwd':cwd,'session_id':session}
@@ -50,6 +51,13 @@ end={'hook_event_name':'SessionEnd','reason':'exit','cwd':cwd,'session_id':sessi
 result=hook_launcher.handle_event(start,config_path)
 assert result.get('hookSpecificOutput'), 'background-enabled SessionStart failed'
 config=hooks._config(config_path,cwd=cwd)
+# This fixture omits model and effort. A valid *older* pin must not mask
+# disagreement between the new CLI's defaults and the copied helper package.
+native=config["frozen_selection"]["snapshot"]["config"]["background"]
+budget=resolve(config)
+if (native["model"], native["effort"]) != (budget.model, budget.effort) or (
+        budget.model, budget.effort) != (MODEL, DEFAULT_EFFORT):
+    raise RuntimeError("native and copied librarian defaults differ")
 path,_=reader_worker._paths(config,session)
 hook_launcher.handle_event(end,config_path)
 data=background_state.read_reader(config,session)
@@ -101,6 +109,7 @@ data=background_state.read_reader(config,session)
 assert [data[key] for key in ('attempts','input_tokens','output_tokens')]==before, 'resume lost usage telemetry'
 assert not marker.exists(), 'provider unexpectedly invoked'
 print(json.dumps({'empty_lifecycle':'no_work','seeded_ended_marker_launch':launched['outcome'],
+    'librarian_default':{'model':budget.model,'effort':budget.effort},
     'worker_exit':workers[0].returncode,'released_locks':len(locks),'retained_usage':before,'provider_invocations':0}))
 '''
 
@@ -550,7 +559,8 @@ class Smoke:
         need("error" not in result, "background lifecycle: " + result.get("error", ""))
         need(result["provider_invocations"] == 0 and not marker.exists(), "background lifecycle invoked provider")
         self.receipt["background_lifecycle"] = result
-        self.receipt["checks"].extend(["copied_v13_background_enabled_empty_session_no_work_or_provider",
+        self.receipt["checks"].extend(["native_and_copied_librarian_defaults_agree",
+            "copied_v13_background_enabled_empty_session_no_work_or_provider",
             "seeded_ended_reader_real_detached_launch_exit_releases_slot_and_keeps_usage"])
 
     def record_dependency_checks(self, owners, hook, focus):

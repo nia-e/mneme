@@ -38,8 +38,9 @@ REPLY_RECEIPT_SCHEMAS = (PREVIOUS_RECEIPT_SCHEMA, RECEIPT_SCHEMA)
 STATE_SCHEMA = "mneme.workshop.state.v2"
 LEGACY_STATE_SCHEMA = "mneme.workshop.state.v1"
 DEFAULT_WAKE = 21600
-PRESETS = {"brief": ("gpt-6-sol", "low"), "normal": ("gpt-6-sol", "medium"),
-           "deep": ("gpt-6-sol", "xhigh"), "maximal": ("gpt-6-astra", "ultra")}
+ROUTINE_MODEL = "gpt-6.2-sol"
+PRESETS = {"brief": (ROUTINE_MODEL, "low"), "normal": (ROUTINE_MODEL, "medium"),
+           "deep": (ROUTINE_MODEL, "xhigh"), "maximal": ("gpt-6.3-astra", "ultra")}
 TERMINAL = {"completed", "invalid_result", "failed", "timeout", "interrupted", "output_limit"}
 
 

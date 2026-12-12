@@ -18,7 +18,7 @@ impl PreparedBodyEdit {
             .remove("db")
             .ok_or("edit_body requires explicit argument `db`")?;
         let db = db.as_str().ok_or("edit_body db must be a string")?;
-        if db.is_empty() || db.len() > 256 || db.trim() != db || db.chars().any(char::is_control) {
+        if !crate::valid_owner_alias(db) {
             return Err(
                 "edit_body db must be 1..=256 UTF-8 bytes, trimmed, without controls".into(),
             );

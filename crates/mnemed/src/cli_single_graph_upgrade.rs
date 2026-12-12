@@ -1060,6 +1060,20 @@ mod persistent {
     mod tests {
         use super::*;
 
+        // A parallel subprocess probe may inherit a flock until exec closes
+        // the descriptor. Give independent cuts equal bytes and separate
+        // lock inodes, never a retry that could hide an ownership refusal.
+        fn fresh_json_body_source(root: &Path, graph: &[u8], body: &[u8]) -> PathBuf {
+            let source = root.join(format!("source-{}.json", Ulid::new()));
+            fs::write(&source, graph).unwrap();
+            let body_root = source.with_extension("bodies");
+            create_private_dir(&body_root).unwrap();
+            let mut file = create_private_file(&body_root.join("body")).unwrap();
+            file.write_all(body).unwrap();
+            file.sync_all().unwrap();
+            source
+        }
+
         #[tokio::test]
         async fn historical_touchstones_json_target_keeps_legacy_tags_exact() {
             use mneme_core::{BodyRef, Node, NodeId, NodeStatus, Provenance};
@@ -1133,8 +1147,7 @@ mod persistent {
                 .canonicalize()
                 .unwrap()
                 .join(format!("mneme-json-tag-{}", Ulid::new()));
-            fs::create_dir(&root).unwrap();
-            let source = root.join("source.json");
+            create_private_dir(&root).unwrap();
             let output = root.join("target.json");
             let mut export = MemStore::new(4).export();
             let node = Node::try_new(
@@ -1162,9 +1175,8 @@ mod persistent {
 
             let bytes = serde_json::to_vec(&mneme_cozo::StoreExportEnvelopeV5::new(export.clone()))
                 .unwrap();
-            fs::write(&source, &bytes).unwrap();
-            create_private_dir(&source.with_extension("bodies")).unwrap();
-            fs::write(source.with_extension("bodies").join("body"), b"exact body").unwrap();
+            let fresh_source = || fresh_json_body_source(&root, &bytes, b"exact body");
+            let source = fresh_source();
             let options = TagFormatMigrationOptions::default();
             let plan = tag_format_json(&source, None, export.db_id, &options, None)
                 .await
@@ -1174,36 +1186,47 @@ mod persistent {
             let digest_owned = plan["plan"]["plan_sha256"].as_str().unwrap().to_owned();
             drop(plan);
             let digest = digest_owned.as_str();
-            assert!(
-                tag_format_json(&source, Some(&output), Ulid::new(), &options, Some(digest))
-                    .await
-                    .is_err()
-            );
-            assert!(
-                tag_format_json(
-                    &source,
-                    Some(&output),
-                    export.db_id,
-                    &options,
-                    Some(&"0".repeat(64))
-                )
-                .await
-                .is_err()
-            );
+            let wrong_id = tag_format_json(
+                &fresh_source(),
+                Some(&output),
+                Ulid::new(),
+                &options,
+                Some(digest),
+            )
+            .await
+            .unwrap_err();
+            assert!(wrong_id.to_string().contains("database identity mismatch"));
+            let wrong_plan = tag_format_json(
+                &fresh_source(),
+                Some(&output),
+                export.db_id,
+                &options,
+                Some(&"0".repeat(64)),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(
+                wrong_plan.downcast_ref::<mneme_core::ports::Error>(),
+                Some(mneme_core::ports::Error::Conflict(_))
+            ));
+            assert!(!output.exists());
             assert!(!output.with_extension("bodies").exists());
             let held_target = root.join("already-admitted.json");
             let held_lease = StoreLease::acquire(&held_target).unwrap();
-            assert!(
-                tag_format_json(
-                    &source,
-                    Some(&held_target),
-                    export.db_id,
-                    &options,
-                    Some(digest)
-                )
-                .await
-                .is_err()
+            let held = tag_format_json(
+                &fresh_source(),
+                Some(&held_target),
+                export.db_id,
+                &options,
+                Some(digest),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                held.downcast_ref::<std::io::Error>().unwrap().kind(),
+                std::io::ErrorKind::WouldBlock
             );
+            assert!(held.to_string().contains("already-admitted.json"));
             assert!(!held_target.exists());
             assert!(!held_target.with_extension("bodies").exists());
             drop(held_lease);
@@ -1218,17 +1241,25 @@ mod persistent {
             .into_iter()
             .enumerate()
             {
+                let source = fresh_source();
                 let cut = root.join(format!("stage-cut-{index}.json"));
                 BODY_FAILURE.with(|slot| slot.set(Some(point)));
                 let error =
                     tag_format_json(&source, Some(&cut), export.db_id, &options, Some(digest))
                         .await
                         .unwrap_err();
-                BODY_FAILURE.with(|slot| slot.set(None));
+                assert!(
+                    BODY_FAILURE.with(|slot| slot.take()).is_none(),
+                    "migration failed before reaching {point}: {error}"
+                );
                 let failure = error.downcast_ref::<UpgradeFailure>().unwrap();
                 assert_eq!(failure.report["publication_state"], "Unpublished");
                 assert!(!cut.exists());
                 assert_eq!(fs::read(&source).unwrap(), bytes);
+                assert_eq!(
+                    fs::read(source.with_extension("bodies").join("body")).unwrap(),
+                    b"exact body"
+                );
                 assert!(cut.with_extension("bodies").join(MANIFEST).exists());
                 drop(error);
             }
@@ -1256,14 +1287,21 @@ mod persistent {
             assert!(StoreLease::acquire(&output).is_err());
             assert!(StoreLease::acquire(&source).is_err());
             drop(report);
-            drop(StoreLease::acquire(&output).unwrap());
             let published = fs::read(&output).unwrap();
-            assert!(
-                tag_format_json(&source, Some(&output), export.db_id, &options, Some(digest))
-                    .await
-                    .is_err()
-            );
+            let no_clobber = tag_format_json(
+                &fresh_source(),
+                Some(&output),
+                export.db_id,
+                &options,
+                Some(digest),
+            )
+            .await
+            .unwrap_err();
+            assert!(no_clobber.to_string().contains("refuses existing path"));
             assert_eq!(fs::read(&output).unwrap(), published);
+            drop(StoreLease::acquire(&output).unwrap());
+            drop(StoreLease::acquire(&source).unwrap());
+            let source = fresh_source();
             let cut_output = root.join("cut.json");
             BODY_FAILURE.with(|slot| slot.set(Some("after_json_publish")));
             let error = tag_format_json(
@@ -1275,7 +1313,10 @@ mod persistent {
             )
             .await
             .unwrap_err();
-            BODY_FAILURE.with(|slot| slot.set(None));
+            assert!(
+                BODY_FAILURE.with(|slot| slot.take()).is_none(),
+                "migration failed before publishing JSON: {error}"
+            );
             let failure = error.downcast_ref::<UpgradeFailure>().unwrap();
             assert_eq!(failure.report["publication_state"], "Published");
             assert_eq!(fs::read(&source).unwrap(), bytes);
@@ -1332,7 +1373,7 @@ mod persistent {
                     .canonicalize()
                     .unwrap()
                     .join(format!("mneme-body-copy-cuts-{}", Ulid::new()));
-                fs::create_dir(&root).unwrap();
+                create_private_dir(&root).unwrap();
                 let source = root.join("old.json");
                 let body_root = source.with_extension("bodies");
                 create_private_dir(&body_root).unwrap();
@@ -1480,22 +1521,8 @@ mod persistent {
                 .into_iter()
                 .enumerate()
                 {
-                    // Keep each cut independent of immediate flock reacquisition.
-                    // Parallel subprocess tests may briefly inherit a lease until
-                    // CLOEXEC closes it; isolated execution passes, but that is an
-                    // inference about the observed contention, not a proven cause.
-                    // Use fresh source/body inodes, never retry an ownership refusal
-                    // or serialize the suite. The untouched template serves success.
-                    let case_root = root.join(format!("source-{index}"));
-                    create_private_dir(&case_root).unwrap();
-                    let source = case_root.join("old.json");
-                    fs::write(&source, &original_source).unwrap();
+                    let source = fresh_json_body_source(&root, &original_source, original_body);
                     let body_root = source.with_extension("bodies");
-                    create_private_dir(&body_root).unwrap();
-                    let mut body_file = create_private_file(&body_root.join("body")).unwrap();
-                    body_file.write_all(original_body).unwrap();
-                    body_file.sync_all().unwrap();
-                    drop(body_file);
                     let target = root.join(format!("output-{index}.json"));
                     let target_bodies = target.with_extension("bodies");
                     BODY_FAILURE.with(|slot| slot.set(Some(point)));

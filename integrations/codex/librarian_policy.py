@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from collections.abc import Mapping
 import re
 
-MODEL = "gpt-6.1-sol"
+# Match mneme-config's device defaults. An explicitly configured model is
+# never a preference list: old adapters continue using their exact pin.
+MODEL = "gpt-6.2-sol"
+READER_MODELS = (MODEL, "gpt-6.1-sol")
+DEFAULT_EFFORT = "medium"
 EFFORTS = ("low", "medium", "high")
 # Shared worker lifetime and maximum idle-maintenance refresh interval.
 IDLE_SECONDS = 300
@@ -30,15 +34,16 @@ class LibrarianBudget:
     # Defaults are an explicit convenience for pure, offline contract fixtures.
     # Configured jobs MUST use resolve(); it never supplies these defaults.
     model: str = MODEL
-    effort: str = "medium"
+    effort: str = DEFAULT_EFFORT
     assessor: str = "codex"
 
     def __post_init__(self):
         if type(self.assessor) is not str or self.assessor not in ("codex", "claude_code"):
             raise ValueError("assessor must explicitly select codex or claude_code")
         if self.assessor == "codex":
-            if type(self.model) is not str or self.model != MODEL:
-                raise ValueError("reader_model must explicitly select gpt-6.1-sol; reprepare async configuration")
+            if type(self.model) is not str or self.model not in READER_MODELS:
+                raise ValueError(f"reader_model must explicitly select {' or '.join(READER_MODELS)}; "
+                                 "reprepare async configuration")
         elif (type(self.model) is not str or len(self.model) > 128
               or re.fullmatch(r"claude-(?:[a-z][a-z0-9]*-)+[0-9][a-z0-9-]*", self.model) is None):
             raise ValueError("reader_model must explicitly select a full Claude model ID, not an alias")
@@ -72,6 +77,12 @@ class LibrarianBudget:
         capacity = min(256, max(0, min(authored_room, self.recording_hint_bytes,
                                      self.native_read_bytes)) // minimum_projection_bytes)
         return {"k": min(64, capacity), "max_nodes": capacity, "depth": 0}
+
+
+def native_settings(background):
+    """Only omitted optional native fields receive defaults, not malformed pins."""
+    model, effort = background.get("model"), background.get("effort")
+    return (MODEL if model is None else model, DEFAULT_EFFORT if effort is None else effort)
 
 
 def resolve(config):

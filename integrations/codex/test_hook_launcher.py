@@ -58,6 +58,20 @@ class HookLauncherTests(unittest.TestCase):
         self.assertEqual(list((self.base / "state").glob("*.json")),
                          [hooks._state_path(self.base / "state", "session")])
 
+    def test_root_fork_enters_selected_lifecycle_but_child_fork_never_loads_config(self):
+        event = {"hook_event_name": "SessionStart", "session_id": "fork-session", "source": "fork",
+                 "cwd": str(self.workspace), "transcript_path": None}
+        with patch("hooks._reader_worker") as reader, patch("hooks._recording_jobs") as recorder:
+            result = hook_launcher.handle_event(event, self.path)
+            self.assertIn("hookSpecificOutput", result)
+            reader.return_value.reset.assert_called_once()
+            recorder.return_value.session_start.assert_called_once()
+            self.assertEqual(recorder.return_value.session_start.call_args.args[1], event)
+        with patch("hooks._bounded_json") as load:
+            for child in (dict(event, agent_id="child"), dict(event, hook_event_name="SubagentStart")):
+                self.assertEqual(hook_launcher.handle_event(child, self.path), {})
+            load.assert_not_called()
+
     def test_misc_old_ledger_binding_failure_warns_only_at_session_entry(self):
         state = self.base / "state"
         state.mkdir()

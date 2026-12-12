@@ -69,7 +69,9 @@ impl EpisodeAction {
         match self {
             Self::Append => EpisodeCapability::Curator,
             Self::Revise => EpisodeCapability::Operator,
-            _ => EpisodeCapability::ReadOnly,
+            Self::List | Self::Search | Self::Get | Self::History | Self::References => {
+                EpisodeCapability::ReadOnly
+            }
         }
     }
 }

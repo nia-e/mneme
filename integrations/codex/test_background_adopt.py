@@ -291,8 +291,58 @@ class AdoptionTests(unittest.TestCase):
                     self.assertTrue(all(finality == "consumed" and not tx.allowed(event) for event, finality in rows))
                 self.assertEqual(adopt.inspect(config, session)["status"], "current")
 
+    def test_codex_v2_before_worker_identity_requires_demonstrable_quiescence(self):
+        # e318dd146f0d50286fc0341fd5e95d55d511b71e, reader_worker._write(path, _new())
+        # with time.time() = 1720000000.0 and secrets.token_hex(16) = "1" * 32.
+        raw = (FIXTURES.parent / "codex-reader-v2-e318dd14.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "f7fbe1bac08e8ca0482779f05cf9e72516a25f139c81a2cb0e7cc521f406bfba")
+        config, session = adopt.configuration(self.base / "old-codex"), "pid-only"
+        path = adopt.paths(config, session)["reader"]
+        path.parent.mkdir(parents=True, mode=0o700)
+        path.write_bytes(raw); path.chmod(0o600)
+        data = json.loads(raw)
+        self.assertNotIn("worker_identity", data)
+        del data["worker_pid"]
+        with self.assertRaisesRegex(adopt.AdoptionError, "invalid_reader_state"):
+            adopt._reader(adopt.encoded(data), "codex")
+        value = adopt.plan(config, session)
+        receipt = self.receipt()
+        self.assertEqual(adopt.apply(value, receipt)["status"], "complete")
+        self.assertEqual((receipt / "before-reader").read_bytes(), raw)
+        self.assertEqual(adopt.inspect(config, session)["status"], "current")
+
+        # Missing identity cannot prove PID reuse, even if a current identity
+        # could be obtained for the process. Unknown liveness is also busy.
+        busy = "pid-only-busy"
+        files = adopt.paths(config, busy)
+        files["reader"].write_bytes(adopt.encoded({**json.loads(raw), "worker_pid": os.getpid()}))
+        files["reader"].chmod(0o600)
+        before = self.raw_sources(config, busy)
+        value = adopt.plan(config, busy)
+        receipt = self.receipt()
+        with self.assertRaisesRegex(adopt.AdoptionError, "worker_or_state_busy"):
+            adopt.apply(value, receipt)
+        with patch.object(adopt.host_process, "process_alive", return_value=None):
+            with self.assertRaisesRegex(adopt.AdoptionError, "worker_or_state_busy"):
+                adopt.apply(value, receipt)
+        self.assertFalse(receipt.exists())
+        self.assertEqual(before, self.raw_sources(config, busy))
+
+    def test_out_of_range_pid_is_not_proof_of_quiescence(self):
+        for pid in (1 << 31, 1 << 32):
+            with self.subTest(pid=pid), self.assertRaisesRegex(adopt.AdoptionError, "invalid_worker_identity"):
+                adopt._quiescent({"worker_pid": pid})
+
+    def test_pid_only_exception_does_not_apply_to_claude_predecessor(self):
+        raw = (FIXTURES / "predecessor" / "claude-reader-v1.json").read_bytes()
+        data = json.loads(raw)
+        del data["worker_identity"]
+        with self.assertRaisesRegex(adopt.AdoptionError, "invalid_reader_state"):
+            adopt._reader(adopt.encoded(data), "claude_code")
+
     def test_malformed_execution_shape_is_not_reported_migrated(self):
-        for field in ("fence", "prior", "emitted"):
+        for field in ("fence", "prior", "emitted", "worker_pid", "worker_identity"):
             config, session = self.fixture()
             path = adopt.paths(config, session)["reader"]
             data = json.loads(path.read_bytes()); data.pop(field)

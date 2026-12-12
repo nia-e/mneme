@@ -43,7 +43,7 @@ class HookTests(unittest.TestCase):
         return json.loads(hooks._state_path(self.state, "session_1").read_text())
 
     def test_v1_start_and_compact_are_bounded_and_nonmutating(self):
-        for source in ("startup", "resume", "clear", "compact"):
+        for source in ("startup", "resume", "clear", "compact", "fork"):
             result = hooks.handle_event(self.event("SessionStart", source=source), self.config)
             self.assertEqual(result["hookSpecificOutput"]["hookEventName"], "SessionStart")
             self.assertLessEqual(len(result["hookSpecificOutput"]["additionalContext"].encode()), hooks.MAX_CONTEXT_BYTES)
@@ -88,7 +88,7 @@ class HookTests(unittest.TestCase):
             with patch.object(hooks, "_recall_cards", side_effect=AssertionError("passive read attempted")):
                 contexts = [hooks.handle_event(self.event("SessionStart", source=source), config)
                             ["hookSpecificOutput"]["additionalContext"]
-                            for source in ("startup", "resume", "clear", "compact")]
+                            for source in ("startup", "resume", "clear", "compact", "fork")]
                 self.assertFalse(self.state.exists())
                 submit = self.event("UserPromptSubmit", prompt="Review the workshop experiment.")
                 context = hooks.handle_event(submit, config)["hookSpecificOutput"]["additionalContext"]
@@ -157,7 +157,7 @@ class HookTests(unittest.TestCase):
     def test_all_checkpoint_cues_offer_optional_episodes_without_forcing_lessons(self):
         contexts = [hooks.handle_event(self.event("SessionStart", source=source), self.config)
                     ["hookSpecificOutput"]["additionalContext"]
-                    for source in ("startup", "resume", "clear", "compact")]
+                    for source in ("startup", "resume", "clear", "compact", "fork")]
         prompt = hooks.handle_event(self.event("UserPromptSubmit", prompt="Review the experiment."), self.config)
         contexts.append(prompt["hookSpecificOutput"]["additionalContext"])
         stop = hooks.handle_event(self.event("Stop", stop_hook_active=False), self.config)
@@ -634,7 +634,7 @@ class HookTests(unittest.TestCase):
         worker = SimpleNamespace(reset=lambda *_: None, notice=lambda *_: None)
         with patch.object(hooks, "_reader_worker", return_value=worker), \
              patch.object(hooks, "_recall_cards", side_effect=AssertionError("foreground read")):
-            for source in ("startup", "resume", "clear", "compact"):
+            for source in ("startup", "resume", "clear", "compact", "fork"):
                 with self.subTest(source=source):
                     context = hooks.handle_event(self.event("SessionStart", source=source), config)
                     text = context["hookSpecificOutput"]["additionalContext"]
@@ -1095,7 +1095,9 @@ class HookInputTests(unittest.TestCase):
         for event in (self.event(agent_id="child", tool_response="x" * 4_640_000),
                       self.event(agent_type="explorer", tool_input="x" * 70_000),
                       self.event("PreToolUse", tool_response="x" * 70_000),
-                      self.event("SessionStart", source="fork")):
+                      self.event("SessionStart", source="fork", agent_id="child"),
+                      self.event("SubagentStart", source="fork"),
+                      self.event("SessionStart", source="future")):
             for background in (False, True):
                 with self.subTest(name=event["hook_event_name"], background=background):
                     result, errors, config, handler = self.run_main(self.encoded(event), background=background)
@@ -1106,6 +1108,7 @@ class HookInputTests(unittest.TestCase):
 
     def test_all_relevant_lifecycle_fields_and_nullable_witnesses_survive(self):
         cases = (("SessionStart", {"source": "compact"}),
+                 ("SessionStart", {"source": "fork"}),
                  ("UserPromptSubmit", {"prompt": "Review exact source."}),
                  ("PostToolUse", {}),
                  ("Stop", {"stop_hook_active": False, "last_assistant_message": "closed answer"}),

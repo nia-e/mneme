@@ -4,6 +4,141 @@
 use super::support::capability_request_cases;
 use crate::*;
 
+#[test]
+fn startup_pin_refuses_missing_and_duplicate_bindings_before_provisioning() {
+    let root = std::env::temp_dir().join(format!("mneme-pin-{}", ulid::Ulid::new()));
+    let path = root.join("memory.db");
+    for (first, reason) in [
+        ("other", "existing database"),
+        ("project", "duplicate --db"),
+    ] {
+        let StartupMode::Owner(options) = parse_args_from([
+            "--db".to_owned(),
+            format!("{first}={}", path.display()),
+            "--db".to_owned(),
+            format!("project={}", path.display()),
+            "--expected-db-id".to_owned(),
+            format!("project={}", ulid::Ulid::new()),
+        ])
+        .unwrap()
+        .mode
+        else {
+            panic!("owner mode expected")
+        };
+        let error = build_owner_registry(options, &mut SessionState::default())
+            .err()
+            .expect("invalid registry must be rejected")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        assert!(
+            !root.exists(),
+            "a refused registry must not provision the missing path"
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_pin_survives_unguarded_resume_and_allows_exact_recovery() {
+    use mneme_cozo::MemStore;
+    use mneme_embed::DEFAULT_DIM;
+
+    let root = std::env::temp_dir().join(format!("mneme-pin-resume-{}", ulid::Ulid::new()));
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("memory.json");
+    let original = MemStore::new(DEFAULT_DIM);
+    original.save(&path).unwrap();
+    let id = original.db_id().to_string();
+    let startup = |expected: &str| {
+        let StartupMode::Owner(options) = parse_args_from([
+            "--db".to_owned(),
+            format!("project={}", path.display()),
+            "--expected-db-id".to_owned(),
+            format!("project={expected}"),
+        ])
+        .unwrap()
+        .mode
+        else {
+            panic!("owner mode expected")
+        };
+        options
+    };
+    let mut state = SessionState::default();
+    let bodies = path.with_extension("bodies");
+    let before = std::fs::read(&path).unwrap();
+    let error = build_owner_registry(startup(&ulid::Ulid::new().to_string()), &mut state)
+        .err()
+        .expect("wrong startup pin must fail")
+        .to_string();
+    assert!(error.contains("expected_db_id mismatch"), "{error}");
+    assert!(!bodies.exists());
+    let error = build_owner_registry(startup(&id), &mut state)
+        .err()
+        .expect("matching ID alone must not provision missing bodies")
+        .to_string();
+    assert!(error.contains("existing private body root"), "{error}");
+    assert!(!bodies.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    mneme_body::FsStore::new(&bodies).unwrap();
+    let registry = build_owner_registry(startup(&id), &mut state).unwrap();
+    let sessions = std::sync::Arc::new(Mutex::new(state));
+    let gate = ColdWorkGate::new(Duration::ZERO);
+    let release = json!({"db":"project", "action":"release"});
+    let resume = json!({"db":"project", "action":"resume"});
+    call_tool(&registry, &sessions, &gate, "database_control", &release)
+        .await
+        .unwrap();
+
+    let original_bodies = root.join("original.bodies");
+    std::fs::rename(&bodies, &original_bodies).unwrap();
+    let error = call_tool(&registry, &sessions, &gate, "database_control", &resume)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("existing private body root"), "{error}");
+    assert!(!bodies.exists());
+    assert!(registry.checkout("project").is_err());
+    std::fs::rename(&original_bodies, &bodies).unwrap();
+
+    let backup = root.join("original.json");
+    std::fs::rename(&path, &backup).unwrap();
+    let error = call_tool(&registry, &sessions, &gate, "database_control", &resume)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("existing database"), "{error}");
+    assert!(!path.exists());
+    let replacement = MemStore::new(DEFAULT_DIM);
+    replacement.save(&path).unwrap();
+    for args in [
+        resume.clone(),
+        json!({"db":"project", "action":"resume", "expected_db_id":replacement.db_id().to_string()}),
+    ] {
+        let error = call_tool(&registry, &sessions, &gate, "database_control", &args)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("expected_db_id mismatch"), "{error}");
+        assert!(registry.checkout("project").is_err());
+        assert_eq!(
+            registry.slot("project").unwrap().status().unwrap().state,
+            "maintenance"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&backup, &path).unwrap();
+    let recovered = call_tool(&registry, &sessions, &gate, "database_control", &resume)
+        .await
+        .unwrap();
+    assert_eq!(recovered["db_id"], id);
+    assert_eq!(
+        registry.checkout("project").unwrap().db_id,
+        original.db_id()
+    );
+    drop(registry);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(all(not(feature = "fastembed"), not(feature = "cozo")))]
 fn fixture(names: &[&str]) -> (PathBuf, Registry, std::sync::Arc<Mutex<SessionState>>) {
     let root = std::env::temp_dir().join(format!("mneme-mcp-scope-{}", ulid::Ulid::new()));

@@ -130,8 +130,8 @@ class NativeProjectSetupTests(unittest.TestCase):
         dot = self.root / ".mneme"
         dot.mkdir()
         (dot / "codex-memory.db").write_bytes(b"retained populated store")
-        bodies = dot / "codex-memory.db.bodies"
-        bodies.mkdir()
+        bodies = dot / "codex-memory.bodies"
+        bodies.mkdir(mode=0o700)
         (bodies / "note").write_bytes(b"retained authored body")
         global_config = self.shared_mcp()
         global_before = global_config.read_bytes()
@@ -160,9 +160,44 @@ class NativeProjectSetupTests(unittest.TestCase):
         self.assertEqual(plan["native_managed"]["mcp"]["name"], "mneme")
         self.assertTrue(plan["native_managed"]["mcp"]["inherited"])
         self.assertEqual(json.loads(Path(result["service_config"]).read_bytes())["database_id"], DB)
+        self.assertIn(f"project={DB}", self.ready.call_args.args[0].argv)
+        retained = setup.install.runtime_configs({**plan, "config_revision": 46})[0]
+        self.assertEqual(retained["database_id"], DB)
+        self.assertNotIn("pin_on_start", retained)
         final = [event for event in self.events if event[0] == "acquire" and event[1:3] == (True, True)]
         self.assertTrue(final, "final Codex boundary must acquire its own native receipt")
         self.assertEqual(result["selection_digest"], final[-1][3])
+
+    def test_new_owner_requires_a_pair_but_does_not_invent_missing_bodies(self):
+        dot = self.root / ".mneme"
+        dot.mkdir()
+        db, bodies = dot / "codex-memory.db", dot / "codex-memory.bodies"
+        bodies.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "body root"):
+            self.run_setup()
+        self.assertFalse(db.exists())
+        self.capture.assert_not_called()
+        bodies.rmdir()
+        db.write_bytes(b"existing database")
+        with self.assertRaisesRegex(ValueError, "body root"):
+            self.run_setup()
+        self.assertFalse(bodies.exists())
+        self.assertFalse((dot / "memory.toml").exists())
+        self.ready.assert_not_called()
+
+    def test_fresh_setup_creates_the_body_root_only_once(self):
+        self.run_setup()
+        bodies = self.root / ".mneme/codex-memory.bodies"
+        self.assertTrue(bodies.is_dir())
+        self.assertTrue(self.ready.call_args.args[0].pin_on_start)
+        bodies.rmdir()
+        # Reruns go through the retained service, with the same guard. The
+        # helper must not "repair" lost bodies even if readiness fails.
+        self.ready.side_effect = RuntimeError("owner refused")
+        with self.assertRaisesRegex(RuntimeError, "owner refused"):
+            self.run_setup()
+        self.assertFalse(bodies.exists())
+        self.assertTrue(self.ready.call_args.args[0].pin_on_start)
 
     def test_final_boundary_is_acquired_and_offline_guarded_before_ready(self):
         self.ready.side_effect = lambda *args, **kwargs: self.assertEqual(self.events[-1][0:3], ("replay", True, True))
@@ -194,6 +229,7 @@ class NativeProjectSetupTests(unittest.TestCase):
         dot = self.root / ".mneme"
         dot.mkdir()
         (dot / "codex-memory.db").write_bytes(b"existing differently named project")
+        (dot / "codex-memory.bodies").mkdir(mode=0o700)
         self.allow = ["project.existing"]
         self.discovered = [{"name":"project.existing", "store":{"id":DB,
             "owner":{"url":"http://127.0.0.1:19999/", "db":"project",

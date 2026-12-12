@@ -35,7 +35,7 @@ const _: fn(
 const DIM: usize = 8;
 const VECTOR_META_KEY: &str = "vector_projection_v2";
 const PRIOR_V3_VECTOR_META: &str = "status_partitioned_hnsw_mnestic_0_13_v3";
-const CANONICAL_NODE_KEY: &str = "canonical_node_contract_v2";
+const CANONICAL_NODE_KEY: &str = "canonical_node_contract_v3";
 const CURRENT_TAG_PROJECTION_META: &str = "canonical_node_tag_membership_v2_ascii_slug_v1";
 
 fn remove_sqlite_files(path: &std::path::Path) {
@@ -678,7 +678,7 @@ fn marker_and_vector_sentinel_disagreement_is_corruption() {
     .into_iter()
     .enumerate()
     {
-        let path = std::env::temp_dir().join(format!(
+        let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "mneme-cozo-contract-disagreement-{index}-{}.db",
             Ulid::new()
         ));
@@ -688,6 +688,7 @@ fn marker_and_vector_sentinel_disagreement_is_corruption() {
         drop(store);
         let before = {
             let raw = cozo::DbInstance::new("sqlite", p, "").unwrap();
+            let intact = ordered_meta(&raw);
             match disagreement {
                 Disagreement::CurrentWithoutCompanion => {
                     raw.run_default(&format!(
@@ -709,15 +710,22 @@ fn marker_and_vector_sentinel_disagreement_is_corruption() {
                     .unwrap();
                 }
             }
-            ordered_meta(&raw)
+            let damaged = ordered_meta(&raw);
+            assert_ne!(damaged, intact, "fixture {index} did not change metadata");
+            damaged
         };
 
-        let lease = mneme_store_path::StoreLease::acquire(&path).unwrap();
+        let lease = std::sync::Arc::new(mneme_store_path::StoreLease::acquire(&path).unwrap());
+        let preflight = CozoStore::require_existing_current(&path, &lease)
+            .expect_err("marker/sentinel disagreement must fail closed");
         assert!(
-            CozoStore::require_existing_current(&path, &lease).is_err(),
-            "marker/sentinel disagreement must fail closed"
+            preflight.to_string().contains("generation_not_established"),
+            "fixture {index}: {preflight}"
         );
-        drop(lease);
+        let open = CozoStore::open_leased_current(&path, lease)
+            .err()
+            .expect("leased open must reject the same marker disagreement");
+        assert_eq!(open.to_string(), preflight.to_string());
         let raw = cozo::DbInstance::new("sqlite", p, "").unwrap();
         assert_eq!(ordered_meta(&raw), before);
         drop(raw);
@@ -928,7 +936,10 @@ async fn malformed_current_canonical_rows_refuse_read_without_repairing_source()
 
 #[tokio::test]
 async fn current_torn_dimension_and_identity_refuse_without_repair() {
-    let path = std::env::temp_dir().join(format!("mneme-cozo-vector-v2-dim-{}.db", Ulid::new()));
+    let path = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("mneme-cozo-vector-v2-dim-{}.db", Ulid::new()));
     let p = path.to_str().unwrap();
     let retained = {
         let store = CozoStore::open(p, DIM).unwrap();
@@ -938,19 +949,31 @@ async fn current_torn_dimension_and_identity_refuse_without_repair() {
         store.prepare_for_file_move().unwrap();
         retained.id()
     };
-    {
+    // The generation preflight checks the catalog and its sentinels. Only the
+    // leased runtime open compares dim to the catalog and validates db_id.
+    // Remove the identity first so a dimension refusal cannot mask its check.
+    let lease = std::sync::Arc::new(mneme_store_path::StoreLease::acquire(&path).unwrap());
+    for (damage, reason) in [
+        (
+            "?[k] := *meta{k}, k == 'db_id' :rm meta {k}",
+            "rejected database id",
+        ),
+        (
+            "?[k, v] <- [['dim', '768']] :put meta {k => v}",
+            "rejected vector dimension",
+        ),
+    ] {
         let raw = cozo::DbInstance::new("sqlite", p, "").unwrap();
-        raw.run_default("?[k] := *meta{k}, k == 'db_id' :rm meta {k}")
-            .unwrap();
-        raw.run_default("?[k, v] <- [['dim', '768']] :put meta {k => v}")
-            .unwrap();
+        raw.run_default(damage).unwrap();
+        let before = ordered_meta(&raw);
+        drop(raw);
+        let error = CozoStore::open_leased_current(&path, lease.clone())
+            .err()
+            .expect("a torn current dimension/identity must not be admitted");
+        assert!(error.to_string().contains(reason), "{error}");
+        let raw = cozo::DbInstance::new("sqlite", p, "").unwrap();
+        assert_eq!(ordered_meta(&raw), before, "rejected open rewrote metadata");
     }
-
-    let lease = mneme_store_path::StoreLease::acquire(&path).unwrap();
-    assert!(
-        CozoStore::require_existing_current(&path, &lease).is_err(),
-        "a torn current dimension/identity must not be admitted"
-    );
 
     let raw = cozo::DbInstance::new("sqlite", p, "").unwrap();
     assert!(

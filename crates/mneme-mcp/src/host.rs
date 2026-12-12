@@ -37,6 +37,8 @@ pub type AnyErr = Box<dyn std::error::Error + Send + Sync>;
 /// from racing a CLI command and silently reopening the database mid-maintenance.
 pub struct DatabaseSlot {
     configured_path: PathBuf,
+    /// Operator intent survives lease release, independently of request guards.
+    pinned_db_id: Option<Ulid>,
     runtime: Arc<InferenceRuntime>,
     state: Mutex<DatabaseSlotState>,
 }
@@ -154,6 +156,8 @@ enum SnapshotCut {
     #[cfg(test)]
     AfterCopy,
     #[cfg(test)]
+    BeforeReopen(fn(&Path)),
+    #[cfg(test)]
     AfterRename,
 }
 
@@ -242,18 +246,30 @@ impl DatabaseSlot {
         })
     }
 
-    /// Open a registry slot under the exact volatile feedback authority shared
-    /// with the MCP session ledger.
+    #[cfg(test)]
     pub fn open(
         configured_path: PathBuf,
         runtime: Arc<InferenceRuntime>,
         feedback_epoch: String,
     ) -> Result<Self, AnyErr> {
+        Self::open_guarded(configured_path, runtime, feedback_epoch, None)
+    }
+
+    /// Open a registry slot under the exact volatile feedback authority shared
+    /// with the MCP session ledger. Pinned slots never provision a database
+    /// or its body root.
+    pub fn open_guarded(
+        configured_path: PathBuf,
+        runtime: Arc<InferenceRuntime>,
+        feedback_epoch: String,
+        pinned_db_id: Option<Ulid>,
+    ) -> Result<Self, AnyErr> {
         let (resolved_path, opened) =
-            open_leased(&configured_path, &runtime, &feedback_epoch, None)?;
+            open_leased(&configured_path, &runtime, &feedback_epoch, pinned_db_id)?;
         let known_db_id = opened.handle.db_id;
         Ok(Self {
             configured_path,
+            pinned_db_id,
             runtime,
             state: Mutex::new(DatabaseSlotState {
                 lifecycle: DatabaseLifecycle::Open(Arc::new(opened)),
@@ -453,7 +469,8 @@ impl DatabaseSlot {
         Ok(DatabaseResume {
             slot: self.clone(),
             feedback_epoch,
-            expected_db_id,
+            // A request can narrow an unpinned owner, never remove a startup pin.
+            expected_db_id: self.pinned_db_id.or(expected_db_id),
             armed: true,
         })
     }
@@ -618,11 +635,18 @@ impl DatabaseSnapshot {
         });
         #[cfg(not(test))]
         let _ = cut;
-        let reopened = open(
+        #[cfg(test)]
+        if let SnapshotCut::BeforeReopen(change_source) = cut {
+            change_source(&path);
+        }
+        // Snapshotting never transfers ownership. Reopen only the exact
+        // database we checkpointed, even for an otherwise unpinned alias.
+        let reopened = open_guarded(
             &path,
             &self.slot.runtime,
             self.lease.clone(),
             &self.feedback_epoch,
+            Some(db_id),
         );
         match reopened {
             Ok(handle) => {
@@ -694,16 +718,18 @@ impl Drop for DatabaseSnapshot {
             return;
         };
         let old_path = opened.handle.path.clone();
+        let db_id = opened.handle.db_id;
         let _ = opened.handle.prepare_for_lease_release();
         drop(opened);
         let reopened = std::fs::canonicalize(&old_path)
             .map_err(|error| error.into())
             .and_then(|path| {
-                open(
+                open_guarded(
                     &path,
                     &self.slot.runtime,
                     self.lease.clone(),
                     &self.feedback_epoch,
+                    Some(db_id),
                 )
                 .map(|handle| (path, handle))
             });
@@ -736,11 +762,12 @@ fn open_leased(
         )
     })?;
     if expected_db_id.is_some() && !path.is_file() {
-        return Err("guarded resume requires an existing database; target is absent or changed, do not recreate or retry against a replacement".into());
+        return Err("guarded open requires an existing database; verify the owner path and restore the matching database and bodies, do not create a replacement".into());
     }
-    if let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
+    if expected_db_id.is_none()
+        && let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
     {
         std::fs::create_dir_all(parent)?;
     }
@@ -1146,15 +1173,6 @@ pub fn user_db() -> PathBuf {
     base.join("mneme/memory.db")
 }
 
-fn open(
-    db: &Path,
-    runtime: &InferenceRuntime,
-    lease: Arc<mneme_store_path::StoreLease>,
-    feedback_epoch: &str,
-) -> Result<DbHandle, AnyErr> {
-    open_guarded(db, runtime, lease, feedback_epoch, None)
-}
-
 fn open_guarded(
     db: &Path,
     runtime: &InferenceRuntime,
@@ -1164,12 +1182,10 @@ fn open_guarded(
 ) -> Result<DbHandle, AnyErr> {
     if expected_db_id.is_some() && !db.is_file() {
         return Err(
-            "guarded resume requires an existing database; target is absent or changed".into(),
+            "guarded open requires an existing database; target is absent or changed".into(),
         );
     }
-    if let Some(parent) = db.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
+    lease.require_guards(db)?;
     open_inner(db, runtime, lease, feedback_epoch, expected_db_id)
 }
 
@@ -1213,9 +1229,10 @@ fn open_inner(
         CozoStore::open_persistent(db, DEFAULT_DIM, lease)?
     });
     let db_id = store.db_id();
-    // Classification and identity precede the first host-authority write,
-    // embedding preparation, and body-store construction.
-    super::require_expected_db_id("resumed store", db_id, expected_db_id)?;
+    // Both halves of a guarded store must be admitted before the epoch
+    // change can retire any persisted feedback retries.
+    super::require_expected_db_id("persistent store", db_id, expected_db_id)?;
+    let bodies = admit_bodies(db, expected_db_id)?;
     store.activate_feedback_epoch(feedback_epoch)?;
     let backend_activity = store.backend_activity();
     let dim = store.dim();
@@ -1227,7 +1244,7 @@ fn open_inner(
         (store.clone(), store.clone(), store.clone(), store.clone()),
         embedder,
         runtime.reranker(),
-        &bodies_dir(db),
+        bodies,
     )?;
     Ok(DbHandle {
         mem,
@@ -1248,12 +1265,13 @@ fn open_snapshot(
     let store = if db.exists() {
         Arc::new(MemStore::load(db)?)
     } else if expected_db_id.is_some() {
-        return Err("guarded resume requires an existing snapshot; target disappeared".into());
+        return Err("guarded open requires an existing snapshot; target disappeared".into());
     } else {
         Arc::new(MemStore::new(DEFAULT_DIM))
     };
     let db_id = store.db_id();
-    super::require_expected_db_id("resumed snapshot", db_id, expected_db_id)?;
+    super::require_expected_db_id("snapshot store", db_id, expected_db_id)?;
+    let bodies = admit_bodies(db, expected_db_id)?;
     let dim = store.dim();
     let embedder = runtime.embedder(dim);
     #[cfg(all(test, feature = "fastembed"))]
@@ -1263,7 +1281,7 @@ fn open_snapshot(
         (store.clone(), store.clone(), store.clone(), store.clone()),
         embedder,
         runtime.reranker(),
-        &bodies_dir(db),
+        bodies,
     )?;
     Ok(DbHandle {
         mem,
@@ -1284,11 +1302,30 @@ type Backend = (
     Arc<dyn LexicalIndex>,
 );
 
+/// After checking the resolved database's identity, retain its admitted body
+/// store. Ordinary provisioning still defers creation or permission changes
+/// until after the embedding checks.
+enum BodyAdmission {
+    Existing(FsStore),
+    OpenOrCreate(PathBuf),
+}
+
+fn admit_bodies(db: &Path, expected_db_id: Option<Ulid>) -> Result<BodyAdmission, AnyErr> {
+    let root = bodies_dir(db);
+    if expected_db_id.is_none() {
+        return Ok(BodyAdmission::OpenOrCreate(root));
+    }
+    let store = FsStore::open_existing(root).map_err(|error| {
+        format!("guarded open requires an existing private body root; verify the owner path and restore the matching database and bodies: {error}")
+    })?;
+    Ok(BodyAdmission::Existing(store))
+}
+
 fn assemble(
     backend: Backend,
     embedder: Arc<dyn Embedder>,
     reranker: Option<Arc<dyn Reranker>>,
-    bodies: &Path,
+    bodies: BodyAdmission,
 ) -> Result<Memory, AnyErr> {
     let (graph, vectors, traversal, lexical) = backend;
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -1296,9 +1333,13 @@ fn assemble(
         default_body_scheme: "fs",
         ..Config::default()
     };
+    let bodies = match bodies {
+        BodyAdmission::Existing(store) => store,
+        BodyAdmission::OpenOrCreate(path) => FsStore::new(path)?,
+    };
     let mem = Memory::new(graph, vectors, traversal, embedder, clock, cfg)
         .with_lexical_index(lexical)
-        .with_body_store(Arc::new(FsStore::new(bodies)?));
+        .with_body_store(Arc::new(bodies));
     Ok(match reranker {
         Some(rr) => mem.with_reranker(rr),
         None => mem,
@@ -1594,6 +1635,23 @@ mod tests {
         std::fs::copy(&replacement_path, &path).unwrap();
         std::fs::remove_dir_all(bodies_dir(&path)).unwrap();
         let before = std::fs::read(&path).unwrap();
+        for (pin, reason) in [
+            (original_id, "expected_db_id mismatch"),
+            (replacement_id, "existing private body root"),
+        ] {
+            let error = DatabaseSlot::open_guarded(
+                path.clone(),
+                Arc::new(InferenceRuntime::new()),
+                "must-not-activate".into(),
+                Some(pin),
+            )
+            .err()
+            .expect("incomplete replacement must not be activated")
+            .to_string();
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!bodies_dir(&path).exists());
+        }
         let error = slot
             .begin_resume_guarded("must-not-activate".into(), Some(original_id))
             .unwrap()
@@ -1632,6 +1690,143 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_guarded_opens_admit_bodies_before_embedding_checks() {
+        let root = std::env::temp_dir().join(format!("mneme-pin-embedding-{}", Ulid::new()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("memory.json");
+        let store = MemStore::new(DEFAULT_DIM);
+        store
+            .ensure_embedding_fingerprint(&EmbeddingFingerprint::new(
+                "incompatible",
+                DEFAULT_DIM,
+                "unit",
+                "test",
+            ))
+            .unwrap();
+        store.save(&path).unwrap();
+        for (pin, reason) in [
+            (Some(store.db_id()), "existing private body root"),
+            (None, "reembed"),
+        ] {
+            let error = DatabaseSlot::open_guarded(
+                path.clone(),
+                Arc::new(InferenceRuntime::new()),
+                Ulid::new().to_string(),
+                pin,
+            )
+            .err()
+            .expect("neither path should provision")
+            .to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(!bodies_dir(&path).exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_open_admits_only_the_selected_generations_private_body_root() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!("mneme-pin-generation-{}", Ulid::new()));
+        let dir = root.join(".mneme");
+        let target = Path::new("generations").join(Ulid::new().to_string());
+        let generation = dir.join(&target);
+        std::fs::create_dir_all(&generation).unwrap();
+        symlink(target, dir.join("current")).unwrap();
+        let db = generation.join("memory.db");
+        let store = MemStore::new(DEFAULT_DIM);
+        store.save(&db).unwrap();
+        let open = || {
+            DatabaseSlot::open_guarded(
+                dir.join("memory.db"),
+                Arc::new(InferenceRuntime::new()),
+                "pinned".into(),
+                Some(store.db_id()),
+            )
+        };
+        let bodies = bodies_dir(&db);
+        let other = dir.join("memory.bodies");
+        FsStore::new(&other).unwrap();
+        symlink(&other, &bodies).unwrap();
+        let error = open().err().expect("symlink must fail").to_string();
+        assert!(error.contains("existing private body root"), "{error}");
+        std::fs::remove_file(&bodies).unwrap();
+        std::fs::create_dir(&bodies).unwrap();
+        std::fs::set_permissions(&bodies, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = open().err().expect("unsafe mode must fail").to_string();
+        assert!(error.contains("existing private body root"), "{error}");
+        assert_eq!(
+            std::fs::metadata(&bodies).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        std::fs::set_permissions(&bodies, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            open().unwrap().status().unwrap().resolved_path,
+            db.canonicalize().unwrap()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn snapshot_reopen_cannot_create_or_admit_a_replacement() {
+        for (cut, reason) in [
+            (
+                SnapshotCut::BeforeReopen(|path| std::fs::remove_file(path).unwrap()),
+                "existing database",
+            ),
+            (
+                SnapshotCut::BeforeReopen(|path| MemStore::new(DEFAULT_DIM).save(path).unwrap()),
+                "expected_db_id mismatch",
+            ),
+            (
+                SnapshotCut::BeforeReopen(|path| std::fs::remove_dir(bodies_dir(path)).unwrap()),
+                "existing private body root",
+            ),
+        ] {
+            let root = std::env::temp_dir().join(format!("mneme-pin-snapshot-{}", Ulid::new()));
+            std::fs::create_dir(&root).unwrap();
+            let path = root.join("memory.json");
+            let store = MemStore::new(DEFAULT_DIM);
+            store.save(&path).unwrap();
+            FsStore::new(bodies_dir(&path)).unwrap();
+            let slot = Arc::new(
+                DatabaseSlot::open_guarded(
+                    path.clone(),
+                    Arc::new(InferenceRuntime::new()),
+                    Ulid::new().to_string(),
+                    Some(store.db_id()),
+                )
+                .unwrap(),
+            );
+            let error = slot
+                .begin_snapshot(Ulid::new().to_string())
+                .unwrap()
+                .finish_with_cut(cut)
+                .err()
+                .expect("must refuse a changed source")
+                .to_string();
+            assert!(error.contains("fenced for recovery"), "{error}");
+            assert!(error.contains(reason), "{error}");
+            if reason == "existing private body root" {
+                assert!(!bodies_dir(&path).exists());
+            }
+            assert_eq!(slot.status().unwrap().state, "snapshot_recovery");
+            assert_eq!(slot.status().unwrap().db_id, store.db_id());
+            assert!(slot.checkout().is_err());
+            assert!(mneme_store_path::StoreLease::acquire(&path).is_err());
+            assert!(
+                std::fs::read_dir(root.join("snapshots"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+            );
+            drop(slot);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 
     #[cfg(feature = "cozo")]
     #[test]
@@ -1924,6 +2119,20 @@ mod tests {
         assert_eq!(slot.status().unwrap().state, "open");
         assert!(slot.checkout().is_ok());
         assert!(mneme_store_path::StoreLease::acquire(&path).is_err());
+        // Even this unpinned alias must not provision while recovering from
+        // cancellation. Windows retains a directory handle while open.
+        #[cfg(unix)]
+        {
+            let worker = slot.begin_snapshot(Ulid::new().to_string()).unwrap();
+            std::fs::remove_dir(bodies_dir(&path)).unwrap();
+            tokio::task::spawn_blocking(move || drop(worker))
+                .await
+                .unwrap();
+            assert_eq!(slot.status().unwrap().state, "snapshot_recovery");
+            assert!(slot.checkout().is_err());
+            assert!(!bodies_dir(&path).exists());
+            assert!(mneme_store_path::StoreLease::acquire(&path).is_err());
+        }
         drop(slot);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -2399,8 +2608,25 @@ mod tests {
             slot.begin_release().unwrap().finish().unwrap().state,
             "maintenance"
         );
+        let id = slot.status().unwrap().db_id;
+        let bodies = bodies_dir(&path);
+        let backup = root.join("original.bodies");
+        std::fs::rename(&bodies, &backup).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let error = slot
+            .begin_resume_guarded("must-not-activate".into(), Some(id))
+            .unwrap()
+            .finish()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("existing private body root"), "{error}");
+        assert_eq!(slot.status().unwrap().state, "maintenance");
+        assert!(slot.checkout().is_err());
+        assert!(!bodies.exists());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::rename(&backup, &bodies).unwrap();
         assert_eq!(
-            slot.begin_resume("resumed-current-epoch".to_owned())
+            slot.begin_resume_guarded("resumed-current-epoch".to_owned(), Some(id))
                 .unwrap()
                 .finish()
                 .unwrap()
@@ -2610,18 +2836,20 @@ mod tests {
         let runtime = InferenceRuntime::new();
         let first_path = root.join("first.db");
         let second_path = root.join("second.db");
-        let first = open(
+        let first = open_guarded(
             &first_path,
             &runtime,
             Arc::new(mneme_store_path::StoreLease::acquire(&first_path).unwrap()),
             "first-epoch",
+            None,
         )
         .unwrap();
-        let second = open(
+        let second = open_guarded(
             &second_path,
             &runtime,
             Arc::new(mneme_store_path::StoreLease::acquire(&second_path).unwrap()),
             "second-epoch",
+            None,
         )
         .unwrap();
 

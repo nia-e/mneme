@@ -1,4 +1,5 @@
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 import os
@@ -413,6 +414,39 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(plist["ProgramArguments"], args)
         self.assertEqual(plist["Label"], "local.mneme.codex")
         self.assertEqual(plist["WorkingDirectory"], str(self.config.working_directory))
+
+    def test_pinned_owner_matches_both_startup_and_process_witness(self):
+        db_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+        legacy = replace(self.config, database_id=db_id)
+        guarded = replace(legacy, pin_on_start=True)
+        self.assertNotIn("--expected-db-id", legacy.argv)
+        self.assertEqual(guarded.argv, legacy.argv + ["--expected-db-id", "project=" + db_id])
+        for bad in (replace(self.config, pin_on_start=True), replace(legacy, pin_on_start=1)):
+            with self.assertRaisesRegex(ValueError, "pin_on_start"):
+                bad.validate_identity()
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        catalog = self._catalog(db_id=db_id)
+        with patch("service._probe", side_effect=[None, catalog]), \
+                patch("service.subprocess.Popen", return_value=process) as spawn:
+            self.assertEqual(start(guarded)["state"], "ready")
+        self.assertEqual(spawn.call_args.args[0], guarded.argv)
+        path = guarded.state_dir / "mneme-codex-service.json"
+        state = json.loads(path.read_text())
+        self.assertTrue(_state_matches_config(guarded, state))
+        # Older helpers must see a foreign binding, not unlink a live state as stale.
+        self.assertTrue({"project_db", "database_name", "database_path"}.isdisjoint(state))
+        other = replace(guarded, database_id="01ARZ3NDEKTSV4RRFFQ69G5FAW")
+        for config in (legacy, other):
+            with self.assertRaisesRegex(RuntimeError, "foreign-state"):
+                stop(config)
+            self.assertEqual(json.loads(path.read_text()), state)
+        self.assertFalse(_state_matches_config(guarded, {**state, "project_db": str(guarded.project_db)}))
+        self.assertFalse(_state_matches_config(guarded, {**state, "pinned_store": None}))
+        with patch("service._probe", return_value=catalog), \
+                patch("service.subprocess.run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout=" ".join(guarded.argv) + "\n")):
+            self.assertEqual(status(guarded)["state"], "ready")
 
     def test_status_refuses_foreign_state_and_reports_stale(self):
         state = self.config.state_dir / "mneme-codex-service.json"

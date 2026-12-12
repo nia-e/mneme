@@ -7,7 +7,7 @@ import sys
 
 from host_platform import prepare_python_selector, validate_command, resolve_command, python_hook_argv, hook_command, is_executable, prepare_reader_codex, validate_reader_codex
 from tag_config import FIELDS as TAG_FIELDS, prepared_fields, validate as validate_tag_config
-from librarian_policy import resolve
+from librarian_policy import MODEL, DEFAULT_EFFORT, EFFORTS, resolve
 from misc_binding import canonical_path, validate_excluded_roots
 from service import load_config, server_database_path
 from target_policy import MISC_SCHEMA, ULID
@@ -51,7 +51,7 @@ def validate_config(value):
 
 def prepare(*, state_dir, service_config, database_path, db_id, reader_codex="codex",
             hooks_program, hook_config_path, excluded_roots=(), python="python3",
-            librarian_effort="medium", recording_mode="automatic", reader_auth=None, tag_stewardship=None, tag_guide_id=None):
+            librarian_effort=DEFAULT_EFFORT, recording_mode="automatic", reader_auth=None, tag_stewardship=None, tag_guide_id=None):
     service = canonical_path(service_config)
     reader = prepare_reader_codex(reader_codex)
     program = canonical_path(Path(hooks_program).resolve(strict=True))
@@ -63,7 +63,7 @@ def prepare(*, state_dir, service_config, database_path, db_id, reader_codex="co
     if not service.is_file() or not program.is_file():
         raise ValueError("misc preparation requires existing service, hook program and Python")
     config = {"schema": MISC_SCHEMA, "state_dir": str(state), "service_config": str(service),
-              "memory_scope": "misc", "memory_mode": "async", "reader_model": "gpt-6.1-sol",
+              "memory_scope": "misc", "memory_mode": "async", "reader_model": MODEL,
               "librarian_effort": librarian_effort, "recording_mode": recording_mode,
               **reader,
               "store_target": {"db_alias": "project", "database_path": database_path, "db_id": db_id},
@@ -100,7 +100,7 @@ def main():
                         help="codex from PATH (default), or an absolute executable (no automatic hash pin)")
     parser.add_argument("--excluded-root", action="append", default=[], dest="excluded_roots")
     parser.add_argument("--python", default="python3")
-    parser.add_argument("--librarian-effort", choices=("low", "medium", "high"), default="medium")
+    parser.add_argument("--librarian-effort", choices=EFFORTS, default=DEFAULT_EFFORT)
     parser.add_argument("--recording-mode", choices=("off", "automatic"), default="automatic")
     parser.add_argument("--tag-stewardship", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument("--tag-guide-id")

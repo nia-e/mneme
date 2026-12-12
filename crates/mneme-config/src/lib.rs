@@ -101,11 +101,27 @@ pub struct Background {
     #[serde(default = "default_effort")]
     pub effort: Option<String>,
 }
+const DEFAULT_MODEL: &str = "gpt-6.2-sol";
+const DEFAULT_EFFORT: &str = "medium";
+
 fn default_model() -> Option<String> {
-    Some("gpt-6.1-sol".into())
+    Some(DEFAULT_MODEL.into())
 }
 fn default_effort() -> Option<String> {
-    Some("medium".into())
+    Some(DEFAULT_EFFORT.into())
+}
+impl Background {
+    /// Project overlays can narrow enablement, never select the user's model.
+    /// An older generated overlay can spell out the previous default: accept
+    /// it as the same no-op it was before, not as a request to change models.
+    fn accepts_project_settings(&self, project: &Self) -> bool {
+        (project.model == self.model
+            || matches!(
+                project.model.as_deref(),
+                Some(DEFAULT_MODEL | "gpt-6.1-sol")
+            ))
+            && (project.effort == self.effort || project.effort.as_deref() == Some(DEFAULT_EFFORT))
+    }
 }
 impl Default for Background {
     fn default() -> Self {
@@ -502,10 +518,9 @@ impl Config {
     /// Model/process settings remain user-owned; background may only narrow; the same schema is used, not another policy language.
     pub fn merge_project(mut self, mut overlay: Self, root: &Path) -> Result<Self> {
         validate_path(root)?;
-        if (overlay.background.model != default_model()
-            && overlay.background.model != self.background.model)
-            || (overlay.background.effort != default_effort()
-                && overlay.background.effort != self.background.effort)
+        if !self
+            .background
+            .accepts_project_settings(&overlay.background)
             || overlay.read_default != default_rule()
         {
             return Err(error(

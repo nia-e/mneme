@@ -16,7 +16,7 @@ import shlex
 import sqlite3
 import sys
 
-from librarian_policy import resolve as resolve_budget
+from librarian_policy import native_settings, resolve as resolve_budget
 from host_platform import validate_reader_codex, validate_command
 from misc_binding import canonical_path, validate_binding
 from profile import MAX_PATH_BYTES
@@ -543,8 +543,7 @@ def _native_capture_selection(config, path, raw, *, cwd, capture_only, expected_
         raise ValueError("frozen native selection changed; reprepare before work")
     background = selected.snapshot["config"]["background"]
     if not capture_only:
-        config.update(reader_model=background.get("model") or "gpt-6.1-sol",
-                      librarian_effort=background.get("effort") or "medium")
+        config["reader_model"], config["librarian_effort"] = native_settings(background)
     config.update(memory_scope="registry", memory_mode="async", project_root=current,
                   selection_cwd=current,
                   recall_mode="automatic" if selected.recallable and not capture_only else "off",

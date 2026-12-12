@@ -40,12 +40,13 @@ mod touchstone;
 use capability::{CapabilityClass, CapabilityProfile};
 #[cfg(test)]
 use startup::parse_args_from;
-use startup::{DirectFeedback, StartupMode, Transport};
+use startup::{DirectFeedback, OwnerDatabase, StartupMode, Transport};
 
 use mneme_app::query::{SummaryMaxBytes, present_query_hit};
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::num::{NonZeroU16, NonZeroU32};
+#[cfg(test)]
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -138,6 +139,23 @@ struct ColdWorkAdmission {
     gate: std::sync::Arc<ColdWorkGateInner>,
 }
 
+#[derive(Debug)]
+struct ColdWorkCooldown {
+    operation: String,
+    retry_after_ms: u128,
+}
+
+impl std::fmt::Display for ColdWorkCooldown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "cold work is rate limited; retry {:?} in {} ms",
+            self.operation, self.retry_after_ms
+        )
+    }
+}
+impl std::error::Error for ColdWorkCooldown {}
+
 impl ColdWorkGate {
     fn new(min_interval: Duration) -> Self {
         Self {
@@ -162,10 +180,12 @@ impl ColdWorkGate {
 
         let now = Instant::now();
         if let Some(next) = state.next_admission.filter(|next| *next > now) {
-            let retry_ms = next.saturating_duration_since(now).as_millis().max(1);
-            return Err(
-                format!("cold work is rate limited; retry {operation:?} in {retry_ms} ms").into(),
-            );
+            // Round up: a client waiting exactly this long should not hit the
+            // same interval again solely due to millisecond truncation.
+            return Err(Box::new(ColdWorkCooldown {
+                operation: operation.to_owned(),
+                retry_after_ms: (next - now).as_nanos().div_ceil(1_000_000),
+            }));
         }
 
         state.in_flight = Some(operation.to_owned());
@@ -380,6 +400,11 @@ impl Server {
 async fn main() -> Result<(), AnyErr> {
     let startup = startup::parse_args()?;
     match startup.mode {
+        StartupMode::Print(text) => {
+            use std::io::Write;
+            writeln!(std::io::stdout().lock(), "{text}")?;
+            Ok(())
+        }
         StartupMode::Activity { config, cwd } => {
             let server = Server::coordinator(Coordinator::Activity(
                 session_activity_server::ActivityServer::new(config, cwd)?,
@@ -553,30 +578,60 @@ fn build_owner_registry(
 ) -> Result<Registry, AnyErr> {
     let catalogs = discovery_catalog::prepare_sources(options.discovery_catalogs().to_vec())?
         .allow_writes(options.writable_discovery_catalogs())?;
-    let mut registry = build_registry(options.into_databases(), sessions)?;
+    let mut registry = open_registry(options.into_databases(), sessions)?;
     registry.discovery_catalogs = catalogs.bind(&registry)?;
     Ok(registry)
 }
 
+#[cfg(test)]
+fn build_registry(
+    entries: Vec<(String, PathBuf)>,
+    sessions: &mut SessionState,
+) -> Result<Registry, AnyErr> {
+    open_registry(
+        entries
+            .into_iter()
+            .map(|(name, path)| OwnerDatabase::unpinned(name, path))
+            .collect(),
+        sessions,
+    )
+}
+
 /// Open each `NAME=PATH` into a releasable registry slot; with none given,
 /// exposes just the user db. All slots share one lazy inference runtime.
-fn build_registry(
-    mut entries: Vec<(String, PathBuf)>,
+fn open_registry(
+    mut entries: Vec<OwnerDatabase>,
     sessions: &mut SessionState,
 ) -> Result<Registry, AnyErr> {
     if entries.is_empty() {
-        entries.push(("user".to_string(), host::user_db()));
+        entries.push(OwnerDatabase::unpinned(HOME_DB.to_owned(), host::user_db()));
     }
+    // A duplicate must not bypass a pin by creating the path first. Likewise
+    // check pinned entries before any alias with provisioning authority.
+    let mut names = HashSet::new();
+    for db in &entries {
+        if !names.insert(&db.name) {
+            return Err(format!("duplicate --db name {:?}", db.name).into());
+        }
+    }
+    entries.sort_by_key(|db| db.expected_db_id.is_none());
     let inference = std::sync::Arc::new(host::InferenceRuntime::new());
     let mut dbs = BTreeMap::new();
-    for (name, configured_path) in entries {
-        if dbs.contains_key(&name) {
-            return Err(format!("duplicate --db name {name:?}").into());
-        }
+    for OwnerDatabase {
+        name,
+        path,
+        expected_db_id,
+    } in entries
+    {
         let feedback_epoch = sessions.feedback_epoch(&name);
         let slot = std::sync::Arc::new(
-            DatabaseSlot::open(configured_path.clone(), inference.clone(), feedback_epoch)
-                .map_err(|error| format!("opening db {name:?} ({configured_path:?}): {error}"))?,
+            DatabaseSlot::open_guarded(
+                path.clone(),
+                inference.clone(),
+                feedback_epoch,
+                expected_db_id,
+            )
+            .map_err(|error| format!("opening db {name:?} ({path:?}): {error}"))?,
         );
         dbs.insert(name, slot);
     }
@@ -782,7 +837,19 @@ impl Server {
                     } else {
                         response::tool_success(&v)
                     }),
-                    Err(e) => Ok(response::tool_error(&e.to_string())),
+                    Err(e) => {
+                        let mut result = response::tool_error(&e.to_string());
+                        // Only the pre-checkout refusal for a passive core read.
+                        // In-flight work has no known completion time. Never
+                        // suggest replay of a mutation or an ambiguous failure.
+                        if let Some(wait) = e.downcast_ref::<ColdWorkCooldown>()
+                            && wait.operation == "core"
+                        {
+                            result["_meta"][mneme_mcp_client::CORE_RETRY_AFTER_MS] =
+                                json!(wait.retry_after_ms);
+                        }
+                        Ok(result)
+                    }
                 }
             }
             "ping" => Ok(json!({})),
@@ -2732,14 +2799,18 @@ fn optional_expected_db_id(a: &Value) -> Result<Option<ulid::Ulid>, AnyErr> {
     let raw = raw
         .as_str()
         .ok_or("argument `expected_db_id` must be a canonical uppercase ULID string")?;
+    canonical_db_id(raw).map(Some).ok_or_else(|| {
+        "argument `expected_db_id` must be a canonical 26-byte uppercase ULID".into()
+    })
+}
+
+fn canonical_db_id(raw: &str) -> Option<ulid::Ulid> {
     if raw.len() != 26 {
-        return Err("argument `expected_db_id` must be a canonical 26-byte uppercase ULID".into());
+        return None;
     }
-    let parsed = raw.parse::<ulid::Ulid>().ok();
-    match parsed {
-        Some(id) if id.to_string() == raw => Ok(Some(id)),
-        _ => Err("argument `expected_db_id` must be a canonical 26-byte uppercase ULID".into()),
-    }
+    raw.parse::<ulid::Ulid>()
+        .ok()
+        .filter(|id| id.to_string() == raw)
 }
 
 fn db_with_expected_id(
@@ -2768,6 +2839,15 @@ fn require_expected_db_id(
         ).into());
     }
     Ok(())
+}
+
+// A newly registered owner must be addressable by all bounded requests,
+// not just by tools whose lookup happens to accept any JSON string.
+fn valid_owner_alias(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias.len() <= 256
+        && alias.trim() == alias
+        && !alias.chars().any(char::is_control)
 }
 
 fn selected_db_name(a: &Value) -> Result<&str, AnyErr> {

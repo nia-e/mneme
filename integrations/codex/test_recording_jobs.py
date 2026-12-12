@@ -802,6 +802,21 @@ class RecordingJobsTests(unittest.TestCase, RecordingFixture):
             self.assertEqual(snapshot["jobs"][0]["phase"], "unresolved")
         self.assertEqual(reader.read_bytes(), b'{"attempts":48,"input_tokens":250000}')
 
+    def test_root_fork_does_not_get_a_fresh_first_turn_exception(self):
+        with patch.object(jobs, "_transaction") as checkout:
+            for child in ({"agent_id": "child"}, {"agent_type": "worker"},
+                          {"hook_event_name": "SubagentStart"}):
+                jobs.session_start(self.config, {"session_id": SESSION, "source": "fork", **child})
+            checkout.assert_not_called()
+        self.startup(source_name="fork")
+        self.assertFalse(self.state()["fresh"])
+        self.source_start("inherited")
+        self.assertEqual(jobs.notice(self.config, self.event("inherited"))["outcome"], "baseline_only")
+        self.assertEqual(self.state()["jobs"], [])
+        self.source_complete("inherited")
+        self.source_start("next")
+        self.assertEqual(jobs.notice(self.config, self.event("next"))["outcome"], "admitted")
+
     def test_retired_resume_bootstraps_existing_bytes_then_allows_later_start(self):
         self.begin()
         self.source_complete()

@@ -162,7 +162,7 @@ fn catalog_has_one_tool_per_operation_and_groups_equivalent_owner_schemas() {
 }
 
 #[cfg(feature = "http")]
-mod http_tests {
+pub(super) mod http_tests {
     use super::*;
     use axum::{
         Json, Router,
@@ -192,6 +192,10 @@ mod http_tests {
         state: Arc<MockState>,
         port: u16,
         task: tokio::task::JoinHandle<()>,
+    }
+    pub(crate) async fn mock_read_owner(id: &str) -> (u16, impl Drop + use<>) {
+        let owner = Mock::new(id, CapabilityProfile::ReadOnly).await;
+        (owner.port, owner)
     }
     impl Drop for Mock {
         fn drop(&mut self) {

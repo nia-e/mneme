@@ -4,10 +4,37 @@
 //! environment-token lookup, owner opening and transport execution belong to
 //! the composition root, not this input contract.
 
-use crate::capability::CapabilityProfile;
+use crate::{capability::CapabilityProfile, valid_owner_alias};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use ulid::Ulid;
 
 type AnyErr = Box<dyn std::error::Error + Send + Sync>;
+
+const VERSION: &str = concat!("mneme-mcp ", env!("CARGO_PKG_VERSION"));
+const USAGE: &str = "Usage:
+  mneme-mcp [--db ALIAS=PATH]... [OWNER OPTIONS] [HTTP OPTIONS]
+  mneme-mcp --memory-config PATH [--cwd WORKSPACE] [--library NAME] [HTTP OPTIONS]
+  mneme-mcp --library-config PATH [HTTP OPTIONS]
+  mneme-mcp --router-config PATH [HTTP OPTIONS]
+  mneme-mcp --activity-config PATH [--cwd WORKSPACE]
+
+Owner options (default: user database, receipt-grounded):
+  --db ALIAS=PATH                       Trimmed alias (1–256 UTF-8 bytes, no controls).
+                                        Path must not be empty.
+  --expected-db-id ALIAS=ULID           Pin an explicit --db at startup and resume.
+                                        Require an existing database and private
+                                        .bodies directory. Repeat per alias.
+  --capability-profile PROFILE          read-only | receipt-grounded | curator | operator
+  --discovery-catalog ALIAS=PATH        Attach a discovery catalog to an owner.
+  --discovery-catalog-writable ALIAS    Permit updates (operator only).
+  --allow-direct-feedback               Deprecated; enables operator authority.
+
+HTTP options (requires the http feature; default transport: stdio):
+  --http IP:PORT [--http-token-env VAR] [--cors-origin ORIGIN]
+
+  -h, --help      Print usage without opening any stores.
+  -V, --version   Print version without opening any stores.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Startup {
@@ -17,6 +44,7 @@ pub(crate) struct Startup {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StartupMode {
+    Print(&'static str),
     Owner(OwnerOptions),
     Activity {
         config: PathBuf,
@@ -35,11 +63,29 @@ pub(crate) enum StartupMode {
     },
 }
 
+/// A pin belongs to one named owner, not to the next flag or the whole server.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct OwnerDatabase {
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    pub(crate) expected_db_id: Option<Ulid>,
+}
+
+impl OwnerDatabase {
+    pub(crate) fn unpinned(name: String, path: PathBuf) -> Self {
+        Self {
+            name,
+            path,
+            expected_db_id: None,
+        }
+    }
+}
+
 /// Checked owner-only settings. Private fields keep direct feedback coupled to
 /// its admitted operator profile; callers can consume, not reconstruct, them.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct OwnerOptions {
-    databases: Vec<(String, PathBuf)>,
+    databases: Vec<OwnerDatabase>,
     discovery_catalogs: Vec<(String, PathBuf)>,
     writable_discovery_catalogs: Vec<String>,
     profile: CapabilityProfile,
@@ -63,7 +109,7 @@ impl OwnerOptions {
         &self.writable_discovery_catalogs
     }
 
-    pub(crate) fn into_databases(self) -> Vec<(String, PathBuf)> {
+    pub(crate) fn into_databases(self) -> Vec<OwnerDatabase> {
         self.databases
     }
 }
@@ -117,6 +163,7 @@ where
     F: FnOnce() -> std::io::Result<PathBuf>,
 {
     let mut dbs = Vec::new();
+    let mut pins = BTreeMap::new();
     let mut discovery_catalogs = Vec::new();
     let mut writable_discovery_catalogs = Vec::new();
     let mut library_config = None;
@@ -138,14 +185,33 @@ where
                 let (name, path) = spec
                     .split_once('=')
                     .ok_or_else(|| format!("--db expects NAME=PATH, got {spec:?}"))?;
-                dbs.push((name.to_string(), PathBuf::from(path)));
+                if !valid_owner_alias(name) || path.is_empty() {
+                    return Err(
+                        "--db needs a nonempty alias (≤256 UTF-8 bytes, trimmed, no controls) and a nonempty path"
+                            .into(),
+                    );
+                }
+                dbs.push(OwnerDatabase::unpinned(name.to_owned(), path.into()));
+            }
+            "--expected-db-id" => {
+                let spec = it.next().ok_or("--expected-db-id needs ALIAS=ULID")?;
+                let (alias, raw) = spec
+                    .split_once('=')
+                    .filter(|(alias, _)| valid_owner_alias(alias))
+                    .ok_or("--expected-db-id needs ALIAS=ULID with a nonempty alias (≤256 UTF-8 bytes, trimmed, no controls)")?;
+                let id = crate::canonical_db_id(raw).ok_or(
+                    "--expected-db-id needs ALIAS=ULID with a canonical 26-byte uppercase ULID",
+                )?;
+                if pins.insert(alias.to_owned(), id).is_some() {
+                    return Err(format!("duplicate --expected-db-id alias {alias:?}").into());
+                }
             }
             "--discovery-catalog" => {
                 let spec = it.next().ok_or("--discovery-catalog needs ALIAS=PATH")?;
                 let (alias, path) = spec
                     .split_once('=')
-                    .filter(|(alias, path)| !alias.is_empty() && alias.chars().count() <= 256 && !path.is_empty())
-                    .ok_or("--discovery-catalog needs ALIAS=PATH with a nonempty alias of at most 256 characters and a nonempty path")?;
+                    .filter(|(alias, path)| valid_owner_alias(alias) && !path.is_empty())
+                    .ok_or("--discovery-catalog needs ALIAS=PATH with a nonempty alias (≤256 UTF-8 bytes, trimmed, no controls) and a nonempty path")?;
                 if discovery_catalogs.iter().any(|(name, _)| name == alias) {
                     return Err(format!("duplicate --discovery-catalog alias {alias:?}").into());
                 }
@@ -155,8 +221,8 @@ where
                 let alias = it
                     .next()
                     .ok_or("--discovery-catalog-writable needs ALIAS")?;
-                if alias.is_empty() || alias.chars().count() > 256 {
-                    return Err("--discovery-catalog-writable needs a nonempty alias of at most 256 characters".into());
+                if !valid_owner_alias(&alias) {
+                    return Err("--discovery-catalog-writable needs a nonempty alias (≤256 UTF-8 bytes, trimmed, no controls)".into());
                 }
                 if writable_discovery_catalogs.contains(&alias) {
                     return Err(
@@ -232,14 +298,30 @@ where
                 )?)
             }
             "--allow-direct-feedback" => allow_direct_feedback = true,
-            "--help" | "-h" => {
-                return Err(
-                    "usage: mneme-mcp --activity-config PATH [--cwd WORKSPACE] | mneme-mcp --memory-config PATH [--cwd WORKSPACE] [--library NAME] [--http IP:PORT] | mneme-mcp [--db NAME=PATH]... [--discovery-catalog ALIAS=PATH]... [--discovery-catalog-writable ALIAS]... [--capability-profile read-only|receipt-grounded|curator|operator] [--allow-direct-feedback (deprecated; operator only)] [--http IP:PORT [--http-token-env VAR] [--cors-origin ORIGIN]] | mneme-mcp --library-config PATH [--http IP:PORT [--http-token-env VAR] [--cors-origin ORIGIN]] | mneme-mcp --router-config PATH [--http IP:PORT [--http-token-env VAR] [--cors-origin ORIGIN]]"
-                        .into(),
-                );
+            "--help" | "-h" | "--version" | "-V" => {
+                let text = if matches!(a.as_str(), "--help" | "-h") {
+                    USAGE
+                } else {
+                    VERSION
+                };
+                return Ok(Startup {
+                    mode: StartupMode::Print(text),
+                    transport: Transport::Stdio,
+                });
             }
             other => return Err(format!("unknown argument {other:?}").into()),
         }
+    }
+    // Bind before selecting a mode: an unbound pin must never turn into an
+    // implicit user open or be silently ignored by a coordinator.
+    for db in &mut dbs {
+        db.expected_db_id = pins.remove(&db.name);
+    }
+    if let Some(alias) = pins.keys().next() {
+        return Err(format!(
+            "--expected-db-id alias {alias:?} requires an explicit matching --db ALIAS=PATH"
+        )
+        .into());
     }
     // Diagnostic mode is exclusive. Reject every conflicting selector before
     // workspace capture, config discovery, owner opening, or token lookup.
@@ -340,7 +422,7 @@ where
         });
     }
     for (alias, _) in &discovery_catalogs {
-        if !(dbs.iter().any(|(name, _)| name == alias) || dbs.is_empty() && alias == "user") {
+        if !(dbs.iter().any(|db| &db.name == alias) || dbs.is_empty() && alias == "user") {
             return Err(format!("--discovery-catalog alias {alias:?} must name a startup --db (or default user owner)").into());
         }
     }
@@ -385,6 +467,128 @@ where
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn owner_alias_bounds_apply_even_without_a_pin() {
+        for bad in [
+            "=empty.db",
+            "project=",
+            " owner=x",
+            "owner =x",
+            "own\ner=x",
+            &format!("{}=large.db", "é".repeat(129)),
+        ] {
+            assert!(parse_args_from(["--db", "valid=new.db", "--db", bad]).is_err());
+        }
+        let alias = "é".repeat(128);
+        let parsed = parse_args_from(["--db", &format!("{alias}=a=b.db")]).unwrap();
+        let StartupMode::Owner(owner) = parsed.mode else {
+            panic!("owner mode expected")
+        };
+        assert_eq!(
+            owner.into_databases(),
+            vec![OwnerDatabase::unpinned(alias, "a=b.db".into())]
+        );
+    }
+
+    #[test]
+    fn startup_pins_bind_by_alias_not_order_and_only_to_explicit_owners() {
+        let id = Ulid::new();
+        let second = Ulid::new();
+        let pin = format!("project={id}");
+        let other_pin = format!("other={second}");
+        let parsed = parse_args_from([
+            "--expected-db-id",
+            &pin,
+            "--db",
+            "other=file.db",
+            "--db",
+            "fresh=new.db",
+            "--db",
+            "project=memory.db",
+            "--expected-db-id",
+            &other_pin,
+            "--http",
+            "127.0.0.1:8080",
+        ])
+        .unwrap();
+        let StartupMode::Owner(owner) = parsed.mode else {
+            panic!("owner mode expected")
+        };
+        assert_eq!(owner.profile(), CapabilityProfile::default());
+        let dbs = owner.into_databases();
+        assert_eq!(dbs[0].expected_db_id, Some(second));
+        assert_eq!(dbs[1].expected_db_id, None);
+        assert_eq!(dbs[2].expected_db_id, Some(id));
+        for mode in [
+            "--activity-config",
+            "--router-config",
+            "--memory-config",
+            "--library-config",
+        ] {
+            assert!(parse_args_from([mode, "cfg", "--expected-db-id", &pin]).is_err());
+            assert!(
+                parse_args_from([mode, "cfg", "--db", "project=p", "--expected-db-id", &pin])
+                    .is_err()
+            );
+        }
+        assert!(parse_args_from(["--expected-db-id", &format!("user={id}")]).is_err());
+        assert!(parse_args_from(["--db", "project=p", "--expected-db-id", &other_pin]).is_err());
+        assert!(
+            parse_args_from([
+                "--db",
+                "project=p",
+                "--expected-db-id",
+                &pin,
+                "--expected-db-id",
+                &pin
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn informational_flags_do_not_select_an_owner_or_capture_a_workspace() {
+        assert!(USAGE.contains("--expected-db-id ALIAS=ULID"));
+        for (flag, text) in [
+            ("--help", USAGE),
+            ("-h", USAGE),
+            ("--version", VERSION),
+            ("-V", VERSION),
+        ] {
+            let expected = Startup {
+                mode: StartupMode::Print(text),
+                transport: Transport::Stdio,
+            };
+            assert_eq!(parse_args_from([flag]).unwrap(), expected);
+            assert_eq!(
+                parse_with_cwd(
+                    ["--memory-config", "missing", "--http", "invalid", flag],
+                    || panic!("informational output must not resolve the workspace")
+                )
+                .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn startup_pins_require_canonical_database_ids() {
+        assert!(parse_args_from(["--expected-db-id"]).is_err());
+        for malformed in [
+            "project",
+            "project=",
+            "=01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "project=01arz3ndektsv4rrffq69g5fav",
+            "project=81ARZ3NDEKTSV4RRFFQ69G5FAV",
+            "project=01ARZ3NDEKTSV4RRFFQ69G5FAV=",
+        ] {
+            let error = parse_args_from(["--db", "project=p", "--expected-db-id", malformed])
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("--expected-db-id needs"), "{error}");
+        }
+    }
 
     #[test]
     fn activity_startup_is_exclusive_stdio_before_workspace_capture() {
@@ -609,8 +813,8 @@ mod tests {
         assert_eq!(
             owner.into_databases(),
             vec![
-                ("owner".into(), PathBuf::from("first")),
-                ("owner".into(), PathBuf::from("second")),
+                OwnerDatabase::unpinned("owner".into(), "first".into()),
+                OwnerDatabase::unpinned("owner".into(), "second".into()),
             ]
         );
 

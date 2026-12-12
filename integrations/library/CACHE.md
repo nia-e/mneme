@@ -28,8 +28,10 @@ request, digest and discovery witness, never the query, memory payload or token.
 Native `mnemed --json cache plan --demand /absolute/path.json` replays that request
 **offline**. The worker checks it before capture, after transfer, and immediately
 before selecting the new generation. Changed policy or binding means defer, not
-mint a fresh grant. Receipts expire after 24 hours; using the store again renews
-its demand. Discovery receipts remain workspace/request-bound: a previously
+mint a fresh grant. Receipts expire after 24 hours. The worker counts expired
+hints as skipped rather than retrying the planner or deleting a file that a
+reader might be renewing. Another successful canonical read renews demand.
+Discovery receipts remain workspace/request-bound: a previously
 unseen workspace does not become authorized offline because another workspace
 cached the same database.
 
@@ -152,6 +154,22 @@ Changing the alias or other descriptor content requires a higher explicit
 history to evade an identity conflict. A Pi exporter cannot impersonate a Mac
 owner: each consumer pulls from the authenticated peer that actually owns the
 canonical database.
+
+### Changing the owner device
+
+A new SSH route is not an ownership transfer. Each project ID belongs to one
+owner in a catalog, even after withdrawal. Only one active project may claim a
+database ID. The worker defers a conflicting claim before capture when it can;
+the receiver checks again under the catalog lock before publishing.
+
+After an explicit owner migration, pause the consumer and preserve the old
+catalog, peer settings, and immutable generations. For a dedicated cache, stage
+a separate catalog with the new authenticated peer, fixed exporter map, and
+local owner routes. Do not edit old generation metadata, relabel the old peer,
+or combine both owners' descriptors. Reacquire the affected workspace selections
+and read from the new owners to generate demand. Verify the new replicas and
+their read-only host before relying on offline access. Old generation references
+may expire; they must never resolve to replacement bytes.
 
 ## Bounds, failure and recovery
 

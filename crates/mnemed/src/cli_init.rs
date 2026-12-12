@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(status.code(), Some(7));
         assert_eq!(bytes, b"fixture");
 
-        let mut verbose = tokio::process::Command::new("/usr/bin/yes");
+        let mut verbose = tokio::process::Command::new("yes");
         verbose.arg("x");
         let error = tokio::time::timeout(Duration::from_secs(2), capture_setup(&mut verbose))
             .await
@@ -916,7 +916,7 @@ mod tests {
 
         // EOF is not completion: a helper can close stdout and continue running.
         let mut hung = tokio::process::Command::new("/bin/sh");
-        hung.args(["-c", "exec 1>&-; exec /bin/sleep 10"]);
+        hung.args(["-c", "exec 1>&-; exec sleep 10"]);
         assert!(
             tokio::time::timeout(Duration::from_millis(50), capture_setup(&mut hung))
                 .await
@@ -1056,7 +1056,10 @@ mod tests {
             "registry_recording.py",
             "core_hook.py",
             "assessment.py",
-            "packet_accounting.py",
+            "background_state.py",
+            "background_policy.py",
+            "background_config.py",
+            "background_adopt.py",
             "capture_source.py",
             "claude_observer.py",
             "claude_runtime.py",
@@ -1291,14 +1294,14 @@ mod tests {
             &format!("printf '%s\\n' {}", shlex::try_quote(&payload).unwrap()),
         );
         assert_eq!(probe_python(&candidate).await, Some(actual));
-        let verbose = script(&bundle, "verbose", "exec /usr/bin/yes x");
+        let verbose = script(&bundle, "verbose", "exec yes x");
         assert!(
             tokio::time::timeout(Duration::from_secs(2), probe_python(&verbose))
                 .await
                 .unwrap()
                 .is_none()
         );
-        let hung = script(&bundle, "hung", "exec /bin/sleep 10");
+        let hung = script(&bundle, "hung", "exec sleep 10");
         assert!(
             tokio::time::timeout(Duration::from_millis(50), probe_python(&hung))
                 .await

@@ -122,7 +122,9 @@
             ];
             cargoBuildFlags = [ "--package" "mnemed" "--package" "mneme-mcp" ];
             nativeBuildInputs = [ pkgs.pkg-config pkgs.makeBinaryWrapper ];
-            buildInputs = [ pkgs.openssl pkgs.sqlite replicaOrt ];
+            # Nixpkgs Cargo hooks can require system libraries for zstd-sys
+            # and onig_sys instead of their bundled sources.
+            buildInputs = [ pkgs.openssl pkgs.sqlite replicaOrt pkgs.zstd pkgs.oniguruma ];
             ORT_LIB_LOCATION = "${pkgs.lib.getLib replicaOrt}";
             ORT_PREFER_DYNAMIC_LINK = "1";
             checkPhase = ''

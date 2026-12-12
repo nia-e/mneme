@@ -43,54 +43,8 @@ impl ConfiguredServer {
             ),
             "ping" => Ok(json!({})),
             "tools/list" => {
-                let mut budget = OperationBudget::new(2 * 1024 * 1024, Duration::from_secs(15))?;
-                let mut contracts = Vec::new();
-                let mut omissions = Vec::new();
-                for selected in &self.client.selection().active {
-                    if !selected.eligible.read && !selected.eligible.write {
-                        continue;
-                    }
-                    match self.client.catalog_with_budget(&selected.name,&mut budget).await{Ok(tools)=>contracts.push((selected.name.clone(),tools)),Err(_)=>omissions.push(json!({"db":selected.name,"reason":"owner/catalog unavailable or refused; other selected stores remain usable"}))}
-                }
-                let routes: Vec<_> = contracts
-                    .iter()
-                    .map(|(name, tools)| router_catalog::RouteCatalog {
-                        name,
-                        replica: false,
-                        tools,
-                    })
-                    .collect();
-                let default = self
-                    .client
-                    .selection()
-                    .read_default
-                    .as_deref()
-                    .unwrap_or("");
-                let mut tools = router_catalog::build(&routes, default)?;
-                if !self.client.selection().libraries.is_empty() {
-                    let names: Vec<_> = self.client.selection().libraries.keys().cloned().collect();
-                    for mut tool in mneme_library::tool_definitions()
-                        .as_array()
-                        .ok_or("invalid library tool definitions")?
-                        .iter()
-                        .cloned()
-                    {
-                        add_library_selector(&mut tool["inputSchema"], &names)?;
-                        tools.push(tool);
-                    }
-                }
-                tools.push(json!({"name":"config_select","description":"Return the bounded frozen native selection and digest. Metadata-only; no owner contact or activation changes.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
-                for tool in &mut tools {
-                    if tool["name"]
-                        .as_str()
-                        .is_some_and(|name| router_catalog::TOOLS.contains(&name))
-                    {
-                        add_source(&mut tool["inputSchema"]);
-                    }
-                }
-                Ok(
-                    json!({"tools":tools,"omissions":omissions,"selectionDigest":self.client.selection().digest}),
-                )
+                let budget = OperationBudget::new(2 * 1024 * 1024, Duration::from_secs(15))?;
+                self.list_tools(&budget).await
             }
             "tools/call" => {
                 let tool = params
@@ -193,6 +147,66 @@ impl ConfiguredServer {
             _ => Err("unknown configured MCP method".into()),
         }
     }
+    async fn list_tools(&self, budget: &OperationBudget) -> Result<Value, AnyErr> {
+        let mut contracts = Vec::new();
+        let mut omissions = Vec::new();
+        let eligible = self
+            .client
+            .selection()
+            .active
+            .iter()
+            .filter(|store| store.eligible.read || store.eligible.write);
+        let count = eligible.clone().count();
+        for (index, selected) in eligible.enumerate() {
+            let mut share = budget.fair_share(count - index)?;
+            match self.client.catalog_with_budget(&selected.name, &mut share).await {
+                Ok(tools) => contracts.push((selected.name.clone(), tools)),
+                Err(_) => omissions.push(json!({
+                    "db": selected.name,
+                    "reason": "owner/catalog unavailable or refused; other selected stores remain usable"
+                })),
+            }
+        }
+        let routes: Vec<_> = contracts
+            .iter()
+            .map(|(name, tools)| router_catalog::RouteCatalog {
+                name,
+                replica: false,
+                tools,
+            })
+            .collect();
+        let default = self
+            .client
+            .selection()
+            .read_default
+            .as_deref()
+            .unwrap_or("");
+        let mut tools = router_catalog::build(&routes, default)?;
+        if !self.client.selection().libraries.is_empty() {
+            let names: Vec<_> = self.client.selection().libraries.keys().cloned().collect();
+            for mut tool in mneme_library::tool_definitions()
+                .as_array()
+                .ok_or("invalid library tool definitions")?
+                .iter()
+                .cloned()
+            {
+                add_library_selector(&mut tool["inputSchema"], &names)?;
+                tools.push(tool);
+            }
+        }
+        tools.push(json!({"name":"config_select","description":"Return the bounded frozen native selection and digest. Metadata-only; no owner contact or activation changes.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}));
+        for tool in &mut tools {
+            if tool["name"]
+                .as_str()
+                .is_some_and(|name| router_catalog::TOOLS.contains(&name))
+            {
+                add_source(&mut tool["inputSchema"]);
+            }
+        }
+        Ok(
+            json!({"tools":tools,"omissions":omissions,"selectionDigest":self.client.selection().digest}),
+        )
+    }
     pub async fn close(&self) {
         self.client.close().await;
     }
@@ -234,6 +248,74 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(feature = "http")]
+    #[tokio::test]
+    async fn stalled_catalog_leaves_time_for_other_eligible_owners() {
+        const READY: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (port, _owner) = crate::router_server::mock_read_owner(READY).await;
+        let denied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        denied.set_nonblocking(true).unwrap();
+        let scratch = Scratch(
+            std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("mneme-configured-fairness-{}", ulid::Ulid::new())),
+        );
+        std::fs::create_dir(&scratch.0).unwrap();
+        let path = scratch.0.join("memory.toml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+schema = "mneme.config.v1"
+[stores.alpha]
+id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+owner = {{url="http://{}",db="user"}}
+active = {{workspace="any"}}
+[stores.beta]
+id = "{READY}"
+owner = {{url="http://127.0.0.1:{port}/",db="user"}}
+active = {{workspace="any"}}
+[stores.denied]
+id = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+owner = {{url="http://{}",db="user"}}
+active = {{workspace="any"}}
+permissions = {{read=false,write=false}}
+"#,
+                stalled.local_addr().unwrap(),
+                denied.local_addr().unwrap()
+            ),
+        )
+        .unwrap();
+        let server = ConfiguredServer::from_path(&path, &scratch.0)
+            .await
+            .unwrap();
+        assert_eq!(server.client.selection().active[0].name, "alpha");
+        let budget = OperationBudget::new(2 * 1024 * 1024, Duration::from_secs(1)).unwrap();
+        let listed = tokio::time::timeout(Duration::from_secs(2), async {
+            // Hold the first connection open without answering initialize.
+            let (listed, accepted) = tokio::join!(server.list_tools(&budget), stalled.accept());
+            accepted.unwrap();
+            listed.unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            listed["omissions"],
+            json!([{
+                "db": "alpha",
+                "reason": "owner/catalog unavailable or refused; other selected stores remain usable"
+            }])
+        );
+        let tools = listed["tools"].as_array().unwrap();
+        let get = crate::tests::tool_input_schema(tools, "get");
+        assert_eq!(get["properties"]["db"]["enum"], json!(["beta"]));
+        assert!(budget.bytes_used() > 0);
+        assert!(denied.accept().is_err(), "denied owner was contacted");
+        server.close().await;
     }
 
     #[test]

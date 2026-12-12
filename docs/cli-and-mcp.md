@@ -105,6 +105,18 @@ The default output is unchanged. Local `--json` with the flag returns
 already uses a core envelope. Older owners without support still return cards
 with an unavailable summary, without a second core read.
 
+### Core and the whole-store cooldown
+
+The owner admits one whole-store operation at a time, at most once per second.
+For example, `status` just before `core` can temporarily block that read. Only a
+`core` refusal during the remaining cooldown carries the optional MCP result
+`_meta["mneme/core-retry-after-ms"]` (1–1,000 ms). The owner has not checked out
+the database for this request. A still-running operation has no such hint.
+The canonical-only `config call --operation core` bridge preserves it as
+`error.core_retry_after_ms` on that tool failure. The bridge does not retry.
+Old peers may omit or ignore the hint. Do not infer it from human-readable
+text, treat it as permission to use a replica, or apply it to a write.
+
 ### Save and retry
 
 SAVE needs an existing current store. It does not initialize or upgrade storage.
@@ -367,6 +379,9 @@ operator explicitly enables the deprecated compatibility flag.
 
 ### Connect locally
 
+`mneme-mcp --help` (`-h`) and `mneme-mcp --version` (`-V`) print to stdout
+and exit successfully without opening a store or connecting to an owner.
+
 For a Claude Desktop extension, build the
 [`.mcpb` bundle](../packaging/mcpb/build.sh); it includes the embedding model for
 offline use. For stdio or local Streamable HTTP, select existing current stores:
@@ -377,6 +392,43 @@ mneme-mcp --capability-profile read-only --http 127.0.0.1:8765 \
   --db project=/absolute/memory.db
 ```
 
+For a service that must reopen an **existing** store, pin its identity at
+startup. Use the canonical uppercase database ID from the previous owner's
+`databases` result or a verified setup receipt, not an ID inferred from the
+destination path:
+
+```sh
+mneme-mcp --capability-profile curator --db project=/absolute/memory.db \
+  --expected-db-id project=01ARZ3NDEKTSV4RRFFQ69G5FAV
+```
+
+Replace the example ID. In `--db ALIAS=PATH`, the alias must be 1–256 UTF-8 bytes,
+trimmed and free of control characters. The path must not be empty. Only the first `=` separates them. Invalid bindings
+are rejected before opening any database, even without a pin.
+Each `--expected-db-id ALIAS=ULID` needs a matching explicit `--db`; repeat once
+per store to protect every alias. A pinned owner requires an existing database
+with that ID **and** an existing private body directory beside the resolved
+database (`memory.bodies` for `memory.db` or `memory.json`). It checks the ID
+first, then opens the directory without creating or repairing it, before
+activating the database feedback epoch or preparing embeddings. On Unix this
+must be a real directory owned by the service user with mode `0700`, not a
+symlink. Windows requires a private local NTFS directory without reparse traversal.
+An open can leave the adjacent lease file in place even on refusal.
+
+The pin survives `database_control` resume even when the caller omits
+`expected_db_id`. Supplying that guard on resume also requires the pair for an
+unpinned owner. Snapshot source reopens always require it. Failed resume stays
+in maintenance; failed snapshot reopen fences the slot for recovery. Check
+the configured path and restore the matching database **and bodies** before
+retrying (restart the owner after snapshot recovery). Never drop the pin to
+recover a store. These open-time checks do not verify individual bodies, prove that the
+directory belongs to the database, or establish freshness: a backup has the
+same ID. Keep the previous writer stopped when relocating an owner.
+
+Unpinned startup and unguarded resume of an unpinned owner can still provision
+a missing database or body directory. See [explicit initialization](#explicit-initialization)
+for a fresh store.
+
 HTTP initialization is a single JSON-RPC request without a session header.
 Retain the returned `mcp-session-id`. Later POSTs include that ID, the negotiated
 `mcp-protocol-version`, `Content-Type: application/json`, and an `Accept` value
@@ -385,6 +437,7 @@ MCP `2025-11-25` and supported older revisions. Batches are rejected; DELETE clo
 a session; server-initiated GET/SSE is not implemented.
 
 Non-loopback HTTP requires a bearer token named by `--http-token-env VAR`.
+Use one for private stores on shared hosts too: loopback is not user isolation.
 Put TLS in front and allow a browser origin only when needed with
 `--cors-origin https://exact.example`. The token grants every operation in the
 selected profile; this is not a multi-tenant service or per-call approval system.
@@ -639,8 +692,12 @@ existing directory, with no other owner:
 mnemed --db /absolute/existing-directory/memory.db capture init
 ```
 
-This creates a current store, not an upgrade. Ordinary SAVE and hooks never
-initialize missing stores. For predecessors, use the
+This creates a current database, not an upgrade. It does not create the
+`memory.bodies` directory. For a **new, known-empty** store that will be pinned
+on its first start, provision that private directory too (on Unix, run
+`mkdir -m 700 /absolute/existing-directory/memory.bodies` as the service user).
+Do not substitute an empty directory for missing bodies during recovery.
+Ordinary SAVE and hooks never initialize missing stores. For predecessors, use the
 [detached migration steps](episodic-memory.md#existing-persistent-stores), with
 paired database/body backups and a matching runtime.
 

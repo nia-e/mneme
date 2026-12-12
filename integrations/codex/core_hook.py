@@ -20,9 +20,10 @@ import time
 # Running a read-only hook must not even create sibling Python bytecode caches.
 sys.dont_write_bytecode = True
 
-from mcp_client import McpClient, McpError, McpTransportError
+from mcp_client import McpClient, McpError, McpProtocolError, McpTransportError
 from service import _expected_catalog, client_for_service, load_config, server_database_path
 from profile import library_core, select_for_cwd
+from capture_source import CODEX_START_SOURCES as SOURCES
 from reader_contract import semantic_model_time_fields
 
 CONFIG_SCHEMA = "mneme.codex-core.config.v1"
@@ -39,7 +40,6 @@ MAX_CHILD_OUTPUT = 2 * (MAX_SCOPE_BYTES + 1)
 MAX_REGISTRY_OUTPUT = MAX_CONTEXT_BYTES - 2048
 MAX_REGISTRY_REQUEST = 96 * 1024
 WALL_TIMEOUT = 12.0
-SOURCES = {"startup", "resume", "clear", "compact"}
 
 
 @dataclass(frozen=True)
@@ -287,11 +287,22 @@ def _revalidate_config_guard(guard):
         raise ValueError("core configuration changed; select again")
 
 
+def _core_cooldown(error):
+    # A display string is not a retry signal. Only the canonical native
+    # bridge can carry this optional hint on a pre-checkout core refusal.
+    details = getattr(error, "details", None)
+    if not isinstance(details, dict) or details.get("kind") != "native":
+        return None
+    ms = details.get("core_retry_after_ms")
+    return ms / 1000 if type(ms) is int and 1 <= ms <= 1000 else None
+
+
 def _collect_registry_scope(selection, store, deadline, limit, *, config_guard=None, shared_work=None,
                             notice_state=None):
     from memory import BridgeError, _core_response
-    from store_registry import revalidate
+    from store_registry import NativeClient, revalidate
 
+    retried = False
     while time.monotonic() < deadline:
         # A queued snapshot never grants authority after its inputs change.
         _revalidate_config_guard(config_guard)
@@ -310,6 +321,10 @@ def _collect_registry_scope(selection, store, deadline, limit, *, config_guard=N
             try:
                 if shared_work is not None and hasattr(client, "max_native_bytes"):
                     client.max_native_bytes = shared_work["limit"] - shared_work["bytes"]
+                    if isinstance(client, NativeClient):
+                        # Reserve room for both the owner's response and the
+                        # bridge envelope before every call, including retries.
+                        client.max_total_bytes = client.max_native_bytes
                 value = client.call_tool(name, args)
                 if shared_work is not None:
                     shared_work["bytes"] += client.measured_size(value) if hasattr(client, "measured_size") else len(_json(value).encode())
@@ -372,7 +387,23 @@ def _collect_registry_scope(selection, store, deadline, limit, *, config_guard=N
                 client.timeout = remaining
             if include_notice:
                 args["include_contradictions"] = True
-            native = _core_response(read("core", args), max_body_bytes=body_limit)
+            try:
+                reply = read("core", args)
+            except McpProtocolError as error:
+                if (retried or not isinstance(client, NativeClient) or shared_work is None
+                        or shared_work.get("unknown") or shared_work["bytes"] >= shared_work["limit"]):
+                    raise
+                delay = _core_cooldown(error)
+                if delay is None or delay >= deadline - time.monotonic():
+                    raise
+                # One wait within this owner's slice. Start a fresh client so
+                # prior work stays charged exactly once; recheck all pins and
+                # the live catalog. Never attempt the optional notice twice.
+                retried = True
+                notice_state = None
+                time.sleep(delay)
+                continue
+            native = _core_response(reply, max_body_bytes=body_limit)
             if not include_notice and "contradiction_summary" in native:
                 native = {key: value for key, value in native.items() if key != "contradiction_summary"}
             section = _pack(_registry_target(chosen), native, limit, include_contradictions=include_notice)

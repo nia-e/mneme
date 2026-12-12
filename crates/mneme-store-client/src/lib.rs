@@ -85,6 +85,22 @@ impl OperationBudget {
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
     }
+    /// Give the next of `remaining` sequential peers an equal share of the
+    /// time left. Recompute from the parent for each peer so unused time rolls
+    /// forward. All peers still debit the same aggregate receive allowance.
+    pub fn fair_share(&self, remaining: usize) -> Result<Self, AnyErr> {
+        let now = Instant::now();
+        let share = self
+            .deadline
+            .saturating_duration_since(now)
+            .checked_div(remaining.try_into()?)
+            .ok_or("cannot divide an operation budget among zero peers")?;
+        Ok(Self {
+            receive: self.receive.clone(),
+            started: self.started,
+            deadline: self.deadline.min(now + share),
+        })
+    }
     fn timeouts(&self) -> Result<ClientTimeouts, AnyErr> {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || self.bytes_remaining() == 0 {
@@ -94,6 +110,14 @@ impl OperationBudget {
             connect: remaining,
             request: remaining,
         })
+    }
+    // DELETE is best effort. Share the remaining wall time with the caller
+    // returning the result; neither teardown nor a refusal buys a new timeout.
+    async fn cleanup(&self, close: impl Future<Output = ()>) {
+        let allowance = self.deadline.saturating_duration_since(Instant::now()) / 2;
+        if !allowance.is_zero() {
+            let _ = tokio::time::timeout(allowance, close).await;
+        }
     }
 }
 
@@ -451,7 +475,7 @@ impl ConfiguredClient {
         match checked {
             Ok(row) => Ok((client, row)),
             Err(error) => {
-                client.close().await;
+                budget.cleanup(client.close()).await;
                 Err(error)
             }
         }
@@ -788,7 +812,7 @@ impl ConfiguredClient {
                     .await
                     .insert(session_key(selected, route.as_ref()), client);
             } else {
-                client.close().await;
+                budget.cleanup(client.close()).await;
             }
             if operation
                 .as_ref()
@@ -810,6 +834,11 @@ impl ConfiguredClient {
             }
             operation
         })
+    }
+    /// Finish a one-shot operation without extending its deadline. Dropping
+    /// the client still reaps owned SSH tunnels if HTTP cleanup times out.
+    pub async fn close_with_budget(self, budget: &OperationBudget) {
+        budget.cleanup(self.close()).await;
     }
     pub async fn close(&self) {
         let clients = std::mem::take(&mut *self.sessions.lock().await);

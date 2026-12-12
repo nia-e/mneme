@@ -297,7 +297,11 @@ class ClaudeObserverTests(unittest.TestCase):
         history['message']['content']='Rewritten'
         self.write([history,self.user(),self.assistant()])
         self.assertEqual(self.observe(a)['reason'],'source_preceding_anchor_changed')
-        self.path.unlink();self.write([self.user()])
+        # Unlink/recreate can immediately reuse the original inode on Linux.
+        replacement = self.root / 'replacement.jsonl'
+        replacement.write_text(json.dumps(self.user()) + '\n')
+        replacement.replace(self.path)
+        self.assertNotEqual(self.path.stat().st_ino, a.inode)
         self.assertEqual(self.observe(a)['reason'],'source_replaced')
 
 if __name__=='__main__': unittest.main()

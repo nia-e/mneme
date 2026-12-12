@@ -37,7 +37,7 @@ read_default = "project-or-misc"
 
 [background]
 enabled = true
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 effort = "medium"
 
 [stores.global]
@@ -71,6 +71,10 @@ permissions = { read = true, write = true }
 delivery = { core = false, context = true }
 background = { recall = true, record = true, maintenance = true }
 ```
+
+Omit `model` and `effort` to follow the Codex librarian defaults (currently
+`gpt-6.2-sol`, `medium`). To keep the previous model, set `model = "gpt-6.1-sol"`
+in the **user** file. Neither choice changes the Claude adapter's explicit model.
 
 A project's `.mneme/memory.toml` uses the same schema. Its explicitly scoped stores
 are added to the user configuration; duplicate names/identities refuse rather than
@@ -344,6 +348,19 @@ are not overwritten. Existing legacy project selectors need explicit migration,
 not an automatic profile rewrite. Global store definitions, libraries, defaults,
 delivery and background policy remain unchanged. In particular, disabling core
 delivery is not the same as denying ordinary reads.
+
+New native project installs pin the owner's database ID **at process startup**
+as well as checking the ready catalog. Only a successful fresh initializer
+creates `.mneme/codex-memory.bodies`. Adoption requires the existing matching
+private directory (on Unix, owned by the service user with mode `0700`).
+If just one half is present, restore the pair; do not make an empty directory
+to stand in for lost notes. See [low-level initialization](cli-and-mcp.md#explicit-initialization)
+for an intentionally new database created with `capture init`.
+
+An existing installation keeps its original launch contract. Rerunning
+`mnemed init` does not replace its installed helpers or add a startup pin to
+an already running process. Use a matching CLI, MCP and helper bundle when
+installing; a pinned launch never retries without the guard.
 
 First-time native adoption can choose a new local owner port. Its project overlay
 does not overwrite an existing discovery entry: readers outside that project

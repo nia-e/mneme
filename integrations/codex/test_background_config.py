@@ -35,10 +35,11 @@ class BackgroundConfigTests(unittest.TestCase):
         config = self.legacy()
         before = copy.deepcopy(config)
         recall, capture = background_config.recall_pin(config), background_config.capture_pin(config)
-        self.value.update(librarian_effort="high", reader_codex="/new/runtime/codex")
+        self.value.update(reader_model="gpt-6.2-sol", librarian_effort="high", reader_codex="/new/runtime/codex")
         self.path.write_text(json.dumps(self.value, indent=4) + "\n")
         self.service.write_text(json.dumps(self.service_value, indent=4) + "\n")
         current = background_config.current_config(config)
+        self.assertEqual(current["reader_model"], "gpt-6.2-sol")
         self.assertEqual(current["librarian_effort"], "high")
         self.assertEqual(str(current["reader_codex"]), "/new/runtime/codex")
         self.assertEqual(background_config.recall_pin(config), recall)
@@ -146,6 +147,8 @@ class BackgroundConfigTests(unittest.TestCase):
                     self.assertEqual(command[command.index("--expected-selection-digest") + 1], snapshot["digest"])
                 self.assertEqual(config, before)
                 self.assertEqual(current["frozen_selection"]["digest"], config["frozen_selection"]["digest"])
+                self.assertEqual(current["reader_model"],
+                                 "gpt-6.2-sol" if host == "codex" else "claude-sonnet-4-20250514")
 
     def test_both_native_hosts_refuse_without_reacquisition_after_stale_proof(self):
         for host in ("codex", "claude_code"):

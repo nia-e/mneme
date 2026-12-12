@@ -96,6 +96,23 @@ class FakeRuntime:
         self.closed = True
 
 
+class WorkerIdleClock:
+    """Advance the worker's idle timeout on sleeps, not on slow ledger I/O.
+
+    Patch reader.time only; lock deadlines and thread waits keep their real clocks.
+    """
+    time = staticmethod(time.time)
+
+    def __init__(self):
+        self.elapsed = 0.0
+
+    def monotonic(self):
+        return self.elapsed
+
+    def sleep(self, seconds):
+        self.elapsed += seconds
+
+
 class ReaderStateTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1206,7 +1223,8 @@ class ReaderStateTests(unittest.TestCase):
             if mutate.__name__ == 'settle':
                 return False, None
             return original(config, session, mutate, **kwargs)
-        with patch.object(reader, '_state', side_effect=busy_settlement):
+        with patch.object(reader, '_state', side_effect=busy_settlement), \
+             patch.object(reader, 'time', WorkerIdleClock()):
             _, collect, runtime = self.routing_run()
         collect.assert_not_called()
         self.assertEqual(runtime.calls, [])
@@ -1327,8 +1345,8 @@ class ReaderStateTests(unittest.TestCase):
                                         "provider_attempt": True, "usage": None}
                         return dict(FakeRuntime.result)
                 self_outer = self
-                def handoff(_config, event):
-                    handoffs.append(event)
+                def handoff(_config, event, *, pending_only=False):
+                    handoffs.append((event, pending_only))
                     reader.serve(config, "s1", runtime_factory=Runtime, idle_seconds=.05)
                     return {"outcome": "launched"}
                 original_state = reader._state
@@ -1338,8 +1356,10 @@ class ReaderStateTests(unittest.TestCase):
                         original_state(*args, **kwargs)
                     return value
                 with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}), \
+                     patch("hook_recall.collect_routing_witnesses", return_value={"outcome": "empty", "witnesses": []}), \
                      patch("recording_jobs.close_turn"), patch("recording_jobs.has_work", return_value=False), \
                      patch.object(reader, "background", side_effect=handoff), \
+                     patch.object(reader, "time", WorkerIdleClock()), \
                      patch.object(reader, "_state", side_effect=repeat_publish):
                     worker = threading.Thread(target=lambda: reader.serve(config, "s1", runtime_factory=Runtime, idle_seconds=.2))
                     worker.start()
@@ -1353,7 +1373,7 @@ class ReaderStateTests(unittest.TestCase):
                     release.set(); worker.join(3)
                     self.assertFalse(worker.is_alive())
                 data = reader.background_state.read_reader(config, "s1")
-                self.assertEqual(len(handoffs), 1)
+                self.assertEqual(handoffs, [({"hook_event_name": "SessionEnd", "session_id": "s1"}, False)])
                 self.assertEqual(data["attempts"], 2)
                 self.assertEqual(data["input_tokens"], 10 if unknown else 20)
                 self.assertEqual(data["unknown_usage"], unknown)
@@ -1766,7 +1786,8 @@ class PacketAccountingIntegrationTests(unittest.TestCase):
                             "provider_attempt": True, "usage": None}
                 return dict(FakeRuntime.result)
         reader.notice(self.config, self.event(), True)
-        with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}):
+        with patch("hook_recall.collect_reader", return_value={"outcome": "ok", "cards": [CARD_A]}), \
+             patch.object(reader, "time", WorkerIdleClock()):
             reader.serve(self.config, "s1", runtime_factory=UnknownUsageRuntime, idle_seconds=.1)
         self.assertEqual(len(calls), 2)
         self.assertIs(calls[0], calls[1])

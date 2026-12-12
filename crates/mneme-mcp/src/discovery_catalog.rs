@@ -24,9 +24,9 @@ pub(crate) struct Request {
 impl Request {
     pub(crate) fn parse(arguments: &Value) -> Result<Self, AnyErr> {
         let db = req_s(arguments, "db")?;
-        if db.is_empty() || db.chars().count() > 256 {
+        if !crate::valid_owner_alias(db) {
             return Err(
-                "discovery_catalog db must be a nonempty owner alias of at most 256 characters"
+                "discovery_catalog db must be 1..=256 UTF-8 bytes, trimmed, without controls"
                     .into(),
             );
         }

@@ -212,10 +212,13 @@ class ServiceConfig:
     working_directory: Path
     token_env: str = ""
     database_id: str | None = None
+    # Older installs check database_id in the ready catalog only. Keep the
+    # exact argv of their already-running owners and retained launchers.
+    pin_on_start: bool = False
 
     def __init__(self, binary, project_db=_UNSET, port=None, state_dir=None,
                  working_directory=None, token_env="", *, database_name=_UNSET,
-                 database_path=_UNSET, database_id=None):
+                 database_path=_UNSET, database_id=None, pin_on_start=False):
         # Keep the shipped project constructor, including its second positional
         # argument. New named stores must use the complete, unambiguous pair.
         if project_db is not _UNSET:
@@ -227,7 +230,8 @@ class ServiceConfig:
         for name, value in (("binary", Path(binary) if isinstance(binary, str) else binary), ("database_name", database_name),
                             ("database_path", database_path), ("port", port),
                             ("state_dir", state_dir), ("working_directory", working_directory),
-                            ("token_env", token_env), ("database_id", database_id)):
+                            ("token_env", token_env), ("database_id", database_id),
+                            ("pin_on_start", pin_on_start)):
             object.__setattr__(self, name, value)
 
     @property
@@ -239,6 +243,8 @@ class ServiceConfig:
 
     def validate_identity(self):
         database_alias(self.database_name)
+        if type(self.pin_on_start) is not bool or (self.pin_on_start and self.database_id is None):
+            raise ValueError("pin_on_start must be a boolean and requires database_id when true")
         if (self.database_id is not None and
                 (not isinstance(self.database_id, str) or
                  re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", self.database_id) is None)):
@@ -297,9 +303,19 @@ class ServiceConfig:
         args = [str(self.binary), "--capability-profile", "operator", "--http",
                 "127.0.0.1:%d" % self.port, "--db",
                 "%s=%s" % (self.database_name, self.database_path)]
+        if self.pin_on_start:
+            args += ["--expected-db-id", "%s=%s" % (self.database_name, self.database_id)]
         if self.token_env:
             args += ["--http-token-env", self.token_env]
         return args
+
+    def store_witness(self):
+        binding = {"database_name": self.database_name, "database_path": str(self.database_path)}
+        if self.pin_on_start:
+            # A pre-pin helper must see foreign state, never a stale PID it
+            # can unlink because its argv lacks --expected-db-id.
+            return {"pinned_store": {**binding, "database_id": self.database_id}}
+        return binding
 
     @classmethod
     def from_json(cls, path):
@@ -312,7 +328,7 @@ class ServiceConfig:
             raise ValueError("connect-only config cannot manage a local service; use load_config for clients")
         if not isinstance(data, dict) or set(data) - {
             "binary", "project_db", "database_name", "database_path", "port",
-            "state_dir", "working_directory", "token_env", "database_id"
+            "state_dir", "working_directory", "token_env", "database_id", "pin_on_start"
         }:
             raise ValueError("unknown service configuration fields")
         if "project_db" in data:
@@ -329,7 +345,7 @@ class ServiceConfig:
                       state_dir=Path(data["state_dir"]),
                       working_directory=Path(data["working_directory"]),
                       token_env=data.get("token_env", ""),
-                      database_id=data.get("database_id"))
+                      database_id=data.get("database_id"), pin_on_start=data.get("pin_on_start", False))
         except (KeyError, TypeError) as error:
             raise ValueError("service config needs binary, database_name/database_path, port, state_dir, working_directory") from error
         return obj.validate_identity()
@@ -376,7 +392,11 @@ def _read_state(config):
 
 
 def _state_matches_config(config, state):
-    if "project_db" in state:
+    if "pinned_store" in state or config.pin_on_start:
+        store_matches = (config.pin_on_start
+                         and not {"project_db", "database_name", "database_path", "database_id"} & state.keys()
+                         and state.get("pinned_store") == config.store_witness()["pinned_store"])
+    elif "project_db" in state:
         # This is the sole supported legacy state. Mixed forms are not a
         # migration: they could describe two different store identities.
         store_matches = (config.database_name == "project"
@@ -553,15 +573,16 @@ def start(config, timeout=10.0, *, lock_timeout=None):
             while time.monotonic() < deadline:
                 exit_status = process.poll()
                 if exit_status is not None:
-                    raise RuntimeError(f"mneme-mcp exited during startup (status {exit_status}). See {log_path}.")
+                    hint = (" Check the database/body pair and use a matching mneme-mcp with --expected-db-id."
+                            if config.pin_on_start else "")
+                    raise RuntimeError(f"mneme-mcp exited during startup (status {exit_status}). See {log_path}.{hint}")
                 catalog = _probe(config, timeout=0.5)
                 if catalog is not None:
                     if not _expected_catalog(config, catalog):
                         raise RuntimeError("refusing startup: Mneme MCP has unexpected database catalog")
                     state = {"pid": process.pid, "binary": str(config.binary),
                              "launch_binary": str(launch_config.binary),
-                             "database_name": config.database_name,
-                             "database_path": str(config.database_path), "port": config.port,
+                             **config.store_witness(), "port": config.port,
                              "working_directory": str(config.working_directory)}
                     if IS_WINDOWS:
                         state["process_identity"] = recorded_identity

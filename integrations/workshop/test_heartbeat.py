@@ -194,10 +194,10 @@ class HeartbeatTests(HeartbeatHarness, unittest.TestCase):
                 self.assertEqual(self.invocations()[-1]["stage"], "orientation")
 
     def test_effort_presets_have_fixed_model_and_reasoning_argv(self):
-        expected = {"brief": ("gpt-6-sol", "low"),
-                    "normal": ("gpt-6-sol", "medium"),
-                    "deep": ("gpt-6-sol", "xhigh"),
-                    "maximal": ("gpt-6-astra", "ultra")}
+        expected = {"brief": ("gpt-6.2-sol", "low"),
+                    "normal": ("gpt-6.2-sol", "medium"),
+                    "deep": ("gpt-6.2-sol", "xhigh"),
+                    "maximal": ("gpt-6.3-astra", "ultra")}
         for effort, (model, reasoning) in expected.items():
             with self.subTest(effort=effort):
                 root = self.make_root("effort-" + effort)
@@ -206,7 +206,7 @@ class HeartbeatTests(HeartbeatHarness, unittest.TestCase):
                 self.assertEqual(process.returncode, 0, payload)
                 orientation, work = self.invocations()[-2:]
                 self.assertEqual(orientation["args"][orientation["args"].index("-m") + 1],
-                                 "gpt-6-sol")
+                                 "gpt-6.2-sol")
                 self.assertEqual(work["args"][work["args"].index("-m") + 1], model)
                 self.assertTrue(any("model_reasoning_effort" in arg and reasoning in arg
                                     for arg in work["args"]))

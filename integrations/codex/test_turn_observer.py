@@ -119,6 +119,73 @@ class TurnObserverTests(unittest.TestCase, SourceTurnFixture):
                 self.assertEqual(result["status"], "deferred", result)
                 self.assertEqual(result["reason"], reason)
 
+    def test_codex_generated_collaboration_declarations_and_delivery(self):
+        # Codex history::rollout_payload puts the allocation in the payload
+        # but the harness provenance and delivery marker on the outer row.
+        tools, config, delivery = self.host_updates()
+        agent = self.collaboration(identifier="amsg_item042", encrypted=True)
+        agent["payload"]["id_allocation"] = {
+            "prefix": "amsg", "salt": "item", "ordinal": 7, "value": 42}
+        self.write([header(), start(), tools, config, user(), call(), agent,
+                    delivery, output(), assistant(), event("task_complete")])
+        result = self.observe()
+        self.assertEqual(result["status"], "complete", result)
+        self.assertEqual(result["coverage"]["omissions"],
+                         {"other_host_message": 2, "collaboration_input": 1})
+        self.assertEqual([item.get("phase", item["kind"]) for item in result["evidence"]],
+                         ["user_statement", "tool_call", "commentary", "tool_result", "final_answer"])
+        self.assertEqual(result["evidence"][2]["content"][0]["text"], "Progress sent.")
+        for secret in ("UNTRUSTED_AGENT_TEXT", "OPAQUE_AGENT_PAYLOAD", "TOOL_DECLARATION"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    @staticmethod
+    def host_updates():
+        tools = row("response_item", {
+            "type": "additional_tools", "id": "at_item043", "role": "developer",
+            "tools": [{"type": "namespace", "name": "functions", "tools": [
+                {"type": "function", "name": "inspect", "description": "TOOL_DECLARATION"}]}],
+            "id_allocation": {"prefix": "at", "salt": "item", "ordinal": 8, "value": 43}})
+        config = row("response_item", {
+            "type": "configuration_update", "reasoning": {"effort": "xhigh"}})
+        config["metadata"] = {"client_authored": False, "harness_authored_configuration": True}
+        delivery = row("response_item", {
+            "type": "message", "id": "nested-send", "role": "assistant", META: {"turn_id": TURN},
+            "content": [{"type": "output_text", "text": "Progress sent."}]})
+        delivery["metadata"] = {"client_authored": False, "user_input_order": 2,
+                                "delivered_assistant_message": "codex:code-mode-delivery:v1:complete"}
+        return tools, config, delivery
+
+    def test_host_controls_do_not_hide_malformed_or_untrusted_updates(self):
+        tools, config, delivery = self.host_updates()
+        for record, changes in (
+                (tools, {"role": "user"}), (tools, {"tools": [None]}),
+                (tools, {"id": "prompt"}), (tools, {"call_id": "read"}),
+                (tools, {"id_allocation": {"salt": "item", "ordinal": -1, "value": 1}}),
+                (self.collaboration(), {"id_allocation": None}),
+                (self.collaboration(), {"id_allocation": {"salt": "item", "ordinal": True, "value": 1}}),
+                (config, {"reasoning": {"effort": "high", "future": True}}),
+                (config, {"reasoning": {"effort": False}}), (config, {"role": "developer"}),
+                (delivery, {META: {"turn_id": "other"}}), (delivery, {"phase": "future"}),
+                (delivery, {"content": [{"type": "input_text", "text": "unsafe"}]})):
+            with self.subTest(changes=changes):
+                modified = {**record, "payload": {**record["payload"], **changes}}
+                self.write(opening() + [modified, assistant(), event("task_complete")])
+                self.assertEqual(self.observe()["status"], "deferred")
+        for record, changes in (
+                (config, {"harness_authored_configuration": 1}),
+                (config, {"client_authored": True}),
+                (delivery, {"delivered_assistant_message": "codex:code-mode-delivery:v1:incomplete:abc"}),
+                (delivery, {"client_authored": True}), (delivery, {"user_input_order": True}),
+                (delivery, {"inherited_user_message": True}), (delivery, {"compaction_output": True}),
+                (delivery, {"delivered_assistant_message_incomplete": True})):
+            with self.subTest(changes=changes):
+                modified = {**record, "metadata": {**record["metadata"], **changes}}
+                self.write(opening() + [modified, assistant(), event("task_complete")])
+                self.assertEqual(self.observe()["status"], "deferred")
+        for record in (config, delivery):
+            self.write(opening() + [row("response_item", record["payload"]), event("task_complete")])
+            self.assertEqual(self.observe()["status"], "deferred")
+
     def test_many_collaboration_deliveries_do_not_consume_evidence_slots(self):
         self.write(opening() + [self.collaboration(identifier=f"agent-{i}", encrypted=i % 2 == 0)
                    for i in range(40)] + [

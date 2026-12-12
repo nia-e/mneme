@@ -63,9 +63,9 @@ that profile too; explicit offline `--db` has separate local authority:**
 | save a selected event | `save --kind episode "…"` · `save --input FILE` | `save{db, kind:"episode", summary, source?\|operation_id?, …}` | `curator` |
 | correct an episode's account | `episode revise <episode-id> --input FILE` | `episode{db, action:"revise", episode_id, expected_edition_id, reason, source, summary, …}` | `operator` |
 | save an ordinary note (default kind) | `save "…"` · `save --input FILE` | `save{db, summary, source?\|operation_id?, body?, tags?, stability?, links?}` | `curator` |
-| replace inspected tags | `retag ID --expected-tags … --tags …` | `retag{db, expected_db_id, id, expected_tags, tags}` | `curator` (`operator` if either set contains `core`) |
-| edit body without changing identity | `edit-body ID --expected-body-revision REVISION --body-file FILE` | `edit_body{db, expected_db_id, id, expected_body_revision, body}` | `operator` |
-| edit summary and refresh search | `edit-summary ID --expected-snapshot-sha256 HASH --summary "…"` | `edit_summary{db, expected_db_id, id, expected_snapshot_sha256, summary}` | `operator` |
+| replace inspected tags | `retag ID --expected-tags … --tags …` | `retag{db, expected_db_id, id, expected_tags, tags}` | `curator` (`operator` to add or remove `core`) |
+| edit body without changing identity | `edit-body ID --expected-body-revision REVISION --body-file FILE` | `edit_body{db, expected_db_id, id, expected_body_revision, body}` | `curator` |
+| edit summary and refresh search | `edit-summary ID --expected-snapshot-sha256 HASH --summary "…"` | `edit_summary{db, expected_db_id, id, expected_snapshot_sha256, summary}` | `curator` |
 | named Codex sourced-write compatibility | `capture add --input FILE` · `episode append --input FILE` | `capture{db, source, …}` · `episode{db, action:"append", source, …}` | `curator` |
 | experimental import (current Mindcraft caller) | `ingest --summary … --body … --tag …` | `ingest{db, summary, body?, tags?, stability?}` | `curator` |
 | save a core note, explicitly authorized | `save --input FILE` with `tags:["core"]` | `save{db, tags:["core"], …}` | `operator` |
@@ -188,8 +188,9 @@ offline work.
 
 MCP defaults to `receipt-grounded`: read-only tools plus `reflect` with at least one
 server-issued walk receipt. Receiptless `reflect` is refused in every profile.
-`curator` adds ordinary non-`core` SAVE (and compatibility writes), explicit
-links, and contradiction flagging. `operator` adds core curation, destructive
+`curator` adds ordinary non-`core` SAVE (and compatibility writes), guarded
+note-body and summary edits, tag edits preserving core membership, explicit
+links and contradiction flagging. `operator` adds core membership changes, destructive
 adjudication, maintenance, and lease control. Tool discovery and dispatch both
 enforce the profile, but this is ambient-authority reduction—not authentication,
 tenant isolation, or protection from a same-UID process. The deprecated

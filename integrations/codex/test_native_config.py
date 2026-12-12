@@ -1018,6 +1018,77 @@ class NativeCoreWireTests(unittest.TestCase):
         self.assertNotIn("snapshot", witness)
         self.assertNotIn("--frozen-discovery", run.call_args.args[0])
 
+    def test_native_core_one_cooldown_revalidates_charges_and_keeps_owner_deadline(self):
+        import core_hook
+        value = snapshot(Path("/tmp"))
+        value["active"][0]["store"]["delivery"] = {"contradiction_notice": True}
+        selected = registry.NativeSelection(value, "/tmp/memory.toml", "/tmp/mnemed")
+        refusal = 'remote MCP tool failed: cold work is rate limited; retry "core" in 799 ms'
+        for case in ("once", "twice", "revoked", "rebound", "unknown", "exhausted", "deadline",
+                     "busy", "text only", "boolean", "zero", "out of range", "catalog", "wrong kind"):
+            with self.subTest(case=case):
+                clock, calls, sleeps = [0.0], [], []
+                shared = {"bytes": 0, "limit": 128 * 1024}
+                used = 0
+                deadline = .8 if case == "deadline" else 3.0
+                def sleep(delay):
+                    sleeps.append(delay)
+                    clock[0] += delay
+                def reselect(*args, **kwargs):
+                    if sleeps and case == "revoked":
+                        raise ValueError("selection revoked")
+                    return selected
+                def bridge(binary, argv, request, *, timeout, limit):
+                    nonlocal used
+                    self.assertLessEqual(timeout, deadline - clock[0])
+                    native_limit = int(argv[argv.index("--max-native-bytes")+1])
+                    self.assertEqual(native_limit + limit, shared["limit"] - used)
+                    self.assertLessEqual(native_limit, limit)
+                    self.assertEqual(argv[argv.index("--expected-selection-digest")+1], selected.digest)
+                    self.assertEqual(argv[argv.index("--operation")+1], "core")
+                    self.assertIn("--canonical-only", argv)
+                    calls.append(request["tool"])
+                    env = {"schema": "mneme.config-call.v1", "selection_digest": selected.digest,
+                           "store": "named", "work": {"decoded_bytes": 100}}
+                    if case == "catalog" or (request["tool"] == "core" and (not sleeps or case == "twice")):
+                        message = refusal if case == "text only" else "owner declined core"
+                        error = {"kind": "tool" if case == "wrong kind" else "native", "message": message}
+                        if case not in ("busy", "text only"):
+                            error["core_retry_after_ms"] = {"boolean": True, "zero": 0, "out of range": 1001}.get(case, 800)
+                        env.update(ok=False, error=error)
+                        if case == "unknown":
+                            env.pop("work")
+                            return env
+                        if case == "exhausted":
+                            env["work"]["decoded_bytes"] = shared["limit"]
+                    elif request["tool"] == "databases":
+                        owner = OTHER if sleeps and case == "rebound" else DB
+                        env.update(ok=True, result=[{"db": "project", "name": "project", "db_id": owner, "state": "open"}])
+                    else:
+                        self.assertEqual(request["arguments"], {"db": "project", "max_body_bytes": 8192, "expected_db_id": DB})
+                        env.update(ok=True, result={"nodes": [], "total": 0, "truncated": False, "nodes_truncated": False,
+                                                    "bodies_truncated": False, "body_bytes_limit": 131072})
+                    used += env["work"]["decoded_bytes"] + len(json.dumps(env, ensure_ascii=False).encode())
+                    return env
+                with patch("store_registry.native_select", side_effect=reselect), \
+                     patch("store_registry.native_bridge", side_effect=bridge), \
+                     patch("core_hook.time.monotonic", side_effect=lambda: clock[0]), \
+                     patch("core_hook.time.sleep", side_effect=sleep), \
+                     patch("hooks.claim_contradiction_notice", return_value=True) as notice:
+                    try:
+                        section = core_hook._collect_registry_scope(selected, selected.core[0], deadline,
+                            core_hook.MAX_SCOPE_BYTES, shared_work=shared, notice_state={"state_dir": "/tmp", "session_id": "s"})
+                    except ValueError:
+                        self.assertIn(case, ("revoked", "rebound", "unknown", "exhausted"))
+                        section = core_hook._unavailable(core_hook._registry_target(selected.core[0]))
+                self.assertEqual(section["outcome"], "empty" if case == "once" else "unavailable")
+                self.assertEqual(sleeps, [.8] if case in ("once", "twice", "revoked", "rebound") else [])
+                self.assertEqual(calls, ["databases"] if case == "catalog" else ["databases", "core"] +
+                                 (["databases", "core"] if case in ("once", "twice") else ["databases"] if case == "rebound" else []))
+                self.assertEqual(notice.call_count, int(case != "catalog"))
+                self.assertEqual(shared["bytes"], used)
+                self.assertEqual(bool(shared.get("unknown")), case == "unknown")
+
     def test_known_optional_owner_failure_does_not_poison_later_core(self):
         import core_hook
         import time
@@ -1038,7 +1109,8 @@ class NativeCoreWireTests(unittest.TestCase):
                     return client
                 def bridge(binary, argv, request, **kwargs):
                     name = argv[argv.index("--store")+1]
-                    called.append((name, request["tool"], int(argv[argv.index("--max-native-bytes")+1])))
+                    native_limit = int(argv[argv.index("--max-native-bytes")+1])
+                    called.append((name, request["tool"], native_limit + kwargs["limit"]))
                     if name == "optionaldown" and mode == "unknown":
                         raise McpProtocolError("native response accounting unavailable")
                     envelope = {"schema": "mneme.config-call.v1", "selection_digest": selected.digest,

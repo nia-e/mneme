@@ -10,6 +10,13 @@ operator-only. Profiles cannot be elevated at runtime: if a curator owns the
 store, stop it before running the one-shot CLI, or restart it as operator first.
 A second operator cannot open a store whose lease is still held.
 
+For an existing store, start the owner with
+[`--expected-db-id ALIAS=ULID`](cli-and-mcp.md) alongside its `--db` binding.
+This pin survives release and resume. If a replacement has a different identity,
+resume will refuse it even if the request omits its own `expected_db_id`.
+Check the intended identity independently before changing a pin. Use the same
+known `expected_db_id` on control calls when possible.
+
 1. Call `database_control` with `{"db":"project","action":"status"}`.
 2. Finish or abort every live walk. Reflect, or let expire, every unconsumed receipt
    for that database; a reflect currently in progress must also finish.
@@ -33,6 +40,23 @@ Resume re-resolves the configured generation selector and opens the potentially
 updated generation. If the CLI or another process still holds the lease, resume
 fails and the maintenance fence stays in place. Normal tools fail closed while
 the database is fenced.
+
+## Moving an owner between machines
+
+A release is temporary: an old supervisor can restart the owner. Stop and
+retire its automatic launch paths before enabling the destination. Retain the
+original database and body directory together, verify both at the destination,
+and prevent stale launchers from provisioning at the old path. An ID match
+cannot distinguish two copies with different subsequent writes. If the original
+machine was offline, keep it isolated on return until the copies are reconciled.
+Do not roll back by replacing only the binary or only the database.
+
+On Unix the exclusive lease belongs to the acquiring process. A child waiting
+to exec must not keep an otherwise completed handoff locked, or unlock the
+parent's active lease on exit. Do not use an inherited database after a fork;
+reopen normally after exec. The adjacent lock file stays in place on release.
+Its presence alone does not mean a writer is running. Never delete it to
+resolve contention.
 
 ## Why this is explicit, not an idle timer
 

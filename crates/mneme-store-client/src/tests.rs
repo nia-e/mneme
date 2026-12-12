@@ -119,6 +119,7 @@ struct CoreFixture {
     notice: Option<Value>,
     wrong_result_identity: bool,
     replica: bool,
+    payload_delay: Duration,
 }
 fn fixture(profile: &'static str, wrong_identity: bool, http_denied: bool) -> Fixture {
     fixture_with_core(profile, wrong_identity, http_denied, CoreFixture::default())
@@ -215,6 +216,9 @@ fn fixture_with_core(
                         json!([{"db":"project","db_id":if wrong_identity{NODE}else{DB},"state":"open","resolved_path":"/fixture/project.db"}])
                     } else {
                         server_calls.fetch_add(1, Ordering::Relaxed);
+                        if !core.payload_delay.is_zero() {
+                            std::thread::sleep(core.payload_delay);
+                        }
                         let args = &msg["params"]["arguments"];
                         match name {
                             "core" => {
@@ -263,7 +267,15 @@ fn fixture_with_core(
                 "202 Accepted"
             };
             let wire = wire.unwrap_or_default();
-            write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nMcp-Session-Id: fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{wire}",wire.len()).unwrap();
+            let result = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nMcp-Session-Id: fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{wire}",
+                wire.len()
+            );
+            // A client with a stale timeout can disconnect during the delay.
+            if core.payload_delay.is_zero() {
+                result.unwrap();
+            }
         }
     });
     Fixture {
@@ -322,15 +334,20 @@ async fn native_profiles_and_configured_ceiling_do_not_send_mutations() {
 async fn shared_receive_budget_charges_handshake_and_reuses_session() {
     let server = fixture("read-only", false, false);
     let client = ConfiguredClient::new(selection(&server.url, true, false)).unwrap();
-    let mut budget = OperationBudget::new(128 * 1024, Duration::from_secs(2)).unwrap();
+    let budget = OperationBudget::new(128 * 1024, Duration::from_secs(2)).unwrap();
+    let mut first_share = budget.fair_share(2).unwrap();
+    assert!(first_share.deadline < budget.deadline);
     client
-        .call_with_budget("alpha", "get", json!({"id":NODE}), &mut budget)
+        .call_with_budget("alpha", "get", json!({"id":NODE}), &mut first_share)
         .await
         .unwrap();
     let first = budget.bytes_used();
     assert!(first > 500);
+    let mut last_share = budget.fair_share(1).unwrap();
+    assert_eq!(last_share.deadline, budget.deadline);
+    assert_eq!(last_share.bytes_used(), first);
     client
-        .call_with_budget("alpha", "get", json!({"id":NODE}), &mut budget)
+        .call_with_budget("alpha", "get", json!({"id":NODE}), &mut last_share)
         .await
         .unwrap();
     let second = budget.bytes_used() - first;
@@ -348,6 +365,32 @@ async fn shared_receive_budget_charges_handshake_and_reuses_session() {
     assert!(small.bytes_used() > 0);
     assert_eq!(small.bytes_remaining(), 0);
     client.close().await;
+}
+#[tokio::test]
+async fn reused_session_does_not_inherit_the_first_catalogs_short_timeout() {
+    let server = fixture_with_core(
+        "read-only",
+        false,
+        false,
+        CoreFixture {
+            payload_delay: Duration::from_millis(500),
+            ..Default::default()
+        },
+    );
+    let client = ConfiguredClient::new(selection(&server.url, true, false)).unwrap();
+    let mut catalog = OperationBudget::new(128 * 1024, Duration::from_millis(250)).unwrap();
+    client
+        .catalog_with_budget("alpha", &mut catalog)
+        .await
+        .unwrap();
+    let mut read = OperationBudget::new(128 * 1024, Duration::from_secs(2)).unwrap();
+    let result = client
+        .call_with_budget("alpha", "get", json!({"id":NODE}), &mut read)
+        .await;
+    client.close().await;
+    assert_eq!(result.unwrap()["id"], NODE);
+    assert_eq!(server.catalog_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(server.calls.load(Ordering::Relaxed), 1);
 }
 #[tokio::test]
 async fn wrong_identity_and_auth_denial_never_fall_back() {

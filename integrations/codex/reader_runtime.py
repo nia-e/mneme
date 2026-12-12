@@ -284,8 +284,10 @@ class ReaderRuntime(AssessmentMixin):
             env.update({"USERPROFILE": str(self.home), "APPDATA": str(self.home / "AppData/Roaming"),
                         "LOCALAPPDATA": str(self.home / "AppData/Local"),
                         "HOMEDRIVE": self.home.drive, "HOMEPATH": str(self.home)[len(self.home.drive):]})
+        # A shell environment snapshot starts a login shell at thread creation
+        # even when the model cannot use the shell tool. Neither is needed here.
         command = [str(codex), "app-server", "--disable", "hooks", "--disable", "memories",
-                   "--disable", "multi_agent", "--disable", "shell_tool",
+                   "--disable", "multi_agent", "--disable", "shell_tool", "--disable", "shell_snapshot",
                    "--disable", "plugins", "--disable", "apps",
                    "--disable", "browser_use", "--disable", "computer_use",
                    "--disable", "skill_search", "-c", "project_doc_max_bytes=0"]

@@ -11,6 +11,7 @@ import sys
 from mcp_client import McpClient, McpError, McpToolError, McpTransportError
 from service import ConnectConfig, _expected_catalog, ensure_ready, load_config
 from profile import permit_service, select_for_cwd
+from tag_context import MAX_NODE_TAGS, MAX_TAG_BYTES
 from touchstone_contract import validate_touchstone_retrieval
 
 MAX_CAPTURE_INPUT = 96 * 1024
@@ -206,8 +207,8 @@ def _core_response(value, *, max_body_bytes=DEFAULT_CORE_BODY_BYTES):
         if (identifier in seen or not isinstance(summary, str)
                 or text_size(summary) > 2048
                 or type(node.get("summary_truncated")) is not bool
-                or not isinstance(tags, list) or len(tags) > 32
-                or any(not isinstance(tag, str) or text_size(tag) > 256
+                or not isinstance(tags, list) or len(tags) > MAX_NODE_TAGS
+                or any(not isinstance(tag, str) or text_size(tag) > MAX_TAG_BYTES
                        for tag in tags) or "core" not in tags
                 or node.get("status") != "active" or "body" not in node):
             raise BridgeError(malformed, operation="core")

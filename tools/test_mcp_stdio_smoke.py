@@ -62,7 +62,7 @@ class StdioSmokeContractTests(unittest.TestCase):
                 remote_edges core contradictions merges walk reflect""",
             "curator": """databases discovery_catalog activity database_control status query
                 recall_context recall episode concern get list graph neighbors
-                remote_edges core ingest save capture retag link contradict
+                remote_edges core ingest save capture retag edit_body edit_summary link contradict
                 contradictions merges walk reflect""",
             "operator": """databases discovery_catalog discovery_register activity database_control snapshot_create
                 status decay prune query recall_context recall episode concern
@@ -91,17 +91,15 @@ class StdioSmokeContractTests(unittest.TestCase):
                 })
                 self.assertEqual(boundary, "capability profile")
 
-    def test_curator_raw_summary_edit_denial_is_complete_before_checkout(self):
+    def test_curator_raw_forget_denial_is_complete_before_checkout(self):
         name, arguments, boundary = smoke.denied_probe("curator")
-        self.assertEqual(name, "edit_summary")
+        self.assertEqual(name, "forget")
         self.assertNotIn(name, smoke.expected_catalog("curator"))
         self.assertIn(name, smoke.expected_catalog("operator"))
         self.assertEqual(arguments, {
             "db": "does-not-exist",
             "expected_db_id": "00000000000000000000000000",
             "id": "00000000000000000000000000",
-            "expected_snapshot_sha256": "a" * 64,
-            "summary": "capability probe",
         })
         self.assertEqual(boundary, "capability profile")
 

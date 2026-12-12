@@ -3,6 +3,50 @@ use crate::tests::{empty_profile_server, schema_accepts, tool_input_schema};
 use crate::*;
 
 #[tokio::test]
+async fn only_a_cooling_down_core_read_has_a_retry_hint() {
+    let server = empty_profile_server(CapabilityProfile::ReadOnly);
+    let key = mneme_mcp_client::CORE_RETRY_AFTER_MS;
+    let invoke = |name, args| server.dispatch("tools/call", json!({"name":name,"arguments":args}));
+    let held = server.cold_work.admit("status").unwrap();
+    let busy = invoke("core", json!({"db":"test"})).await.unwrap();
+    assert!(
+        busy["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("busy")
+    );
+    assert!(busy.get("_meta").is_none());
+    drop(held);
+    server.cold_work.inner.state.lock().unwrap().next_admission =
+        Some(Instant::now() + COLD_WORK_MIN_INTERVAL);
+    for (name, args) in [
+        ("core", json!({"db":"test","include_contradictions":42})),
+        (
+            "forget",
+            json!({"db":"test","id":ulid::Ulid::new().to_string()}),
+        ),
+        ("status", json!({"db":"test"})),
+    ] {
+        let response = invoke(name, args).await.unwrap();
+        assert_eq!(response["isError"], true);
+        assert!(response.get("_meta").is_none());
+    }
+    let limited = invoke("core", json!({"db":"test"})).await.unwrap();
+    assert_eq!(limited["isError"], true);
+    assert!((1..=1000).contains(&limited["_meta"][key].as_u64().unwrap()));
+    assert!(
+        server
+            .cold_work
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .in_flight
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn core_notice_catalog_matches_boolean_admission_before_database_checkout() {
     for profile in [
         CapabilityProfile::ReadOnly,

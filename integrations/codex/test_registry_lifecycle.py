@@ -227,6 +227,7 @@ class RegistryLifecycleTests(unittest.TestCase):
                 hooks_program=Path(hook_launcher.__file__), hook_config_path=self.base / 'device.json')
         config = prepared['hook_config']
         self.assertEqual(config['reader_codex'], 'codex')
+        self.assertEqual(config['reader_model'], 'gpt-6.2-sol')
         self.assertNotIn('reader_codex_sha256', config)
         self.assertEqual(config['recording_mode'], 'off')
         self.assertFalse((self.base / 'device-state').exists())

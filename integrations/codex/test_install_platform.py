@@ -109,6 +109,7 @@ class PortableInstallTests(unittest.TestCase):
     def test_legacy_revision_cannot_gain_windows_filenames(self):
         plan = self.prepare()
         plan["config_revision"] = 22
+        plan["reader_model"] = "gpt-6.1-sol"
         plan["python"] = sys.executable
         plan["files"] = plan["files"][:len(install.V22_DESTINATIONS)]
         plan["files"][0]["destination"] = "bin/mnemed.exe"

@@ -23,9 +23,9 @@ except ImportError:
 
 SCHEMA = "mneme.codex-install.v1"
 HOST_PLATFORM = "windows" if os.name == "nt" else "posix"
-CONFIG_REVISION = 46
-EXISTING_SERVICE_REVISION = 47
-EXISTING_SERVICE_REVISIONS = (21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, EXISTING_SERVICE_REVISION)
+CONFIG_REVISION = 48
+EXISTING_SERVICE_REVISION = 49
+EXISTING_SERVICE_REVISIONS = (21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, EXISTING_SERVICE_REVISION)
 SUPPORTED_APPLY_REVISIONS = tuple(range(20, EXISTING_SERVICE_REVISION + 1))
 SERVER = "mneme_project"
 BEGIN = "# BEGIN mneme-codex-v1"
@@ -71,10 +71,10 @@ RECALL_MODES = ("reminder", "automatic", "shadow", "async")
 RECORDING_MODES = ("off", "automatic")
 SHADOW_MODELS = ("gpt-5.6-sol", "gpt-5.6-terra")
 LEGACY_READER_MODELS = ("gpt-5.6-sol",)
+V14_READER_MODELS = ("gpt-6.1-sol",)  # Retained helper inventories before revision 46.
 from host_files import atomic_write, ensure_private_directory, open_directory, open_regular
 from host_platform import hook_command, is_executable, prepare_reader_codex, validate_reader_codex, validate_command, python_hook_argv, prepare_python_selector
-from librarian_policy import MODEL, EFFORTS, resolve as resolve_policy
-READER_MODELS = (MODEL,)
+from librarian_policy import MODEL, READER_MODELS, DEFAULT_EFFORT, EFFORTS, native_settings, resolve as resolve_policy
 HEX_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -380,7 +380,9 @@ def validate_plan(plan):
         reader_model = plan["reader_model"]
         reader_codex = plan["reader_codex"]
         if plan["recall_mode"] == "async":
-            if type(reader_model) is not str or reader_model not in (READER_MODELS if revision >= 14 else LEGACY_READER_MODELS):
+            supported = (READER_MODELS if revision >= 46 else
+                         V14_READER_MODELS if revision >= 14 else LEGACY_READER_MODELS)
+            if type(reader_model) is not str or reader_model not in supported:
                 raise ValueError("async mode requires an explicit supported reader model")
             planned_reader_config(reader_codex)
         elif reader_model is not None or reader_codex is not None:
@@ -730,8 +732,8 @@ def prepare(project_root, prefix, mnemed, mcp, port, *, recall_mode="reminder", 
         snapshot = native_select(str(memory_path), str(Path(mnemed).resolve(strict=True)), str(project_root)).snapshot
         native_pin = memory_config_input(memory_path, Path(mnemed).resolve(strict=True), project_root, snapshot)
         background = snapshot["config"]["background"]
-        recall_mode, reader_model = "async", background.get("model") or MODEL
-        librarian_effort = background.get("effort") or "medium"
+        recall_mode = "async"
+        reader_model, librarian_effort = native_settings(background)
     from tag_config import prepared_fields
     tag_fields = prepared_fields(recording_mode, tag_stewardship, tag_guide_id)
     if recall_mode != "async" and tag_guide_id is not None:
@@ -763,8 +765,8 @@ def prepare(project_root, prefix, mnemed, mcp, port, *, recall_mode="reminder", 
     reader_pin = None
     if recall_mode == "async":
         if type(reader_model) is not str or reader_model not in READER_MODELS:
-            raise ValueError("async mode requires --reader-model gpt-6.1-sol")
-        librarian_effort = "medium" if librarian_effort is None else librarian_effort
+            raise ValueError(f"async mode requires --reader-model {' or '.join(READER_MODELS)}")
+        librarian_effort = DEFAULT_EFFORT if librarian_effort is None else librarian_effort
         resolve_policy({"reader_model":reader_model,"librarian_effort":librarian_effort})
         reader = prepare_reader_codex("codex" if reader_codex is None else reader_codex)
         reader_pin = reader["reader_codex"]
@@ -925,6 +927,8 @@ def runtime_configs(plan):
         service = dict(validate_existing_service(plan)["config"])
     if "native_managed" in plan:
         service["database_id"] = plan["native_managed"]["db_id"]
+        if plan["config_revision"] >= 48:
+            service["pin_on_start"] = True
     hook = {"schema": "mneme.codex-hooks.config.v2", "project_root": str(root),
             "state_dir": str(root / ".mneme/codex-hook-state"),
             "service_config": str(prefix / "config/service.json"),

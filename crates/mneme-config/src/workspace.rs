@@ -871,31 +871,13 @@ fn merge_project_declarations(
     root: &Path,
 ) -> Result<ConfigDeclarations> {
     validate_path(root)?;
-    for (overlay_value, user_value, default) in [
-        (
-            project.background.as_ref().and_then(|v| v.model.as_ref()),
-            user.background.as_ref().and_then(|v| v.model.as_ref()),
-            crate::default_model(),
-        ),
-        (
-            project.background.as_ref().and_then(|v| v.effort.as_ref()),
-            user.background.as_ref().and_then(|v| v.effort.as_ref()),
-            crate::default_effort(),
-        ),
-    ] {
-        if let Some(value) = overlay_value
-            && Some(value) != default.as_ref()
-            && Some(value) != user_value.or(default.as_ref())
-        {
-            return Err(error(
-                "project overlay cannot replace user model/effort or read_default",
-            ));
-        }
-    }
-    if project
-        .read_default
-        .as_deref()
-        .is_some_and(|v| v != default_rule())
+    if !user
+        .materialize_background()
+        .accepts_project_settings(&project.materialize_background())
+        || project
+            .read_default
+            .as_deref()
+            .is_some_and(|v| v != default_rule())
     {
         return Err(error(
             "project overlay cannot replace user model/effort or read_default",

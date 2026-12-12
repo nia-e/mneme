@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 
 from host_platform import prepare_python_selector, hook_command, is_executable, prepare_reader_codex, validate_command, resolve_command, python_hook_argv
+from librarian_policy import MODEL, DEFAULT_EFFORT, EFFORTS
 from misc_binding import canonical_path
 from registry_runtime import SCHEMA, validate_static
 from store_registry import SCHEMA as REGISTRY_SCHEMA, load_registry
@@ -263,7 +264,7 @@ def default_registry(*, global_preferences=None, misc=None, global_core=False):
 
 
 def prepare(*, store_registry, state_dir, reader_codex="codex", hooks_program, hook_config_path,
-            python="python3", librarian_effort="medium", recording_mode="off", reader_auth=None):
+            python="python3", librarian_effort=DEFAULT_EFFORT, recording_mode="off", reader_auth=None):
     """Produce exact review/trust source; never register a second project actor."""
     registry_path = canonical_path(store_registry)
     registry = load_registry(registry_path)
@@ -279,7 +280,7 @@ def prepare(*, store_registry, state_dir, reader_codex="codex", hooks_program, h
         raise ValueError("device registry hooks require the shipped hook_launcher.py dispatcher")
     config = {"schema": SCHEMA, "store_registry": str(registry_path),
               "state_dir": str(canonical_path(state_dir)), "memory_scope": "registry",
-              "memory_mode": "async", "reader_model": "gpt-6.1-sol",
+              "memory_mode": "async", "reader_model": MODEL,
               "librarian_effort": librarian_effort, "recording_mode": recording_mode,
               **reader,
               **prepared_fields(recording_mode, False)}
@@ -310,15 +311,19 @@ def prepare(*, store_registry, state_dir, reader_codex="codex", hooks_program, h
 def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="codex",
                    hooks_program, hook_config_path, python="python3",
                    reader_auth=None, workspace_adapters=None, stable_root=None,
-                   activity_root=None, activity_config=None, activity_device=None, activity_mcp=None):
+                   activity_root=None, activity_config=None, activity_device=None, activity_mcp=None,
+                   acquire_selection=True):
     """Preview one device actor; native selection may freeze discovery metadata.
 
     Workspace adapters choose only retained ledger locations and reader binaries.
     Store activation, purpose, grants and background policy remain native-owned.
+    Offline preparation validates declarations but cannot authorize any operation.
     This does not install hooks, grant trust or start memory owners.
     """
     from registry_runtime import NATIVE_SCHEMA, native_memory_config_path, validate_native_static
-    from store_registry import native_select
+    from store_registry import native_bridge, native_select
+    if type(acquire_selection) is not bool:
+        raise ValueError("acquire_selection must be a boolean")
     path = native_memory_config_path(Path(memory_config).absolute())
     native = validate_command(native_cli, default="mnemed")
     workspace = canonical_path(Path(cwd).resolve(strict=True))
@@ -357,7 +362,6 @@ def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="c
         resolve_command(activity["mcp"]["command"], default="mneme-mcp")
     elif any(value is not None for value in (activity_config, activity_device, activity_mcp)):
         raise ValueError("activity options require explicit --activity-root")
-    selected = native_select(str(path), str(native), str(workspace))
     config = {"schema": NATIVE_SCHEMA, "memory_config": str(path), "native_cli": str(native),
               "state_dir": str(canonical_path(state_dir)), **reader}
     if reader_auth is not None:
@@ -377,6 +381,18 @@ def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="c
     from hooks import MAX_CONFIG
     if len(json.dumps(config, ensure_ascii=False, indent=2).encode()) > MAX_CONFIG:
         raise ValueError("native hook adapter exceeds byte limit")
+    if acquire_selection:
+        selection = native_select(str(path), str(native), str(workspace)).snapshot
+    else:
+        # Inspect is diagnostic: on a cold machine an unavailable receipt is
+        # normal, but malformed TOML returns configured=null even on exit 0.
+        inspection = native_bridge(str(native), ["inspect", "--config", str(path),
+            "--cwd", str(workspace), "--offline"])
+        if (not isinstance(inspection, dict)
+                or inspection.get("schema") != "mneme.config-inspection.v1"
+                or inspection.get("configured") is not True):
+            raise ValueError("native memory configuration is missing or invalid; check config inspect --offline")
+        selection = None
     from install import PROGRAMS, hook_handlers
     # Always install lifecycle/wakeup recipes: per-operation native flags decide
     # work after selection. Core is independent of background enabled/recording.
@@ -390,7 +406,7 @@ def prepare_native(*, memory_config, native_cli, cwd, state_dir, reader_codex="c
         "command": core_command, "timeout": 15, "additionalContextLimit": 0}]})
     sources = Path(__file__).parent
     result = {"schema": "mneme.codex-native-prepare.v1", "hook_config": config,
-        "hook_config_path": str(destination), "selection": selected.snapshot,
+        "hook_config_path": str(destination), "selection": selection,
         "global_hooks": {"hooks": handlers},
         "programs": [{"name": name, "sha256": hashlib.sha256((sources / name).read_bytes()).hexdigest()}
                      for name in PROGRAMS],
@@ -542,7 +558,7 @@ def main(argv=None):
                       help="codex from PATH (default), or an absolute executable (no automatic hash pin)")
     prep.add_argument("--python", default="python3")
     prep.add_argument("--recording-mode", choices=("off", "automatic"), default="off")
-    prep.add_argument("--librarian-effort", choices=("low", "medium", "high"), default="medium")
+    prep.add_argument("--librarian-effort", choices=EFFORTS, default=DEFAULT_EFFORT)
     prep.add_argument("--reader-auth")
     native = sub.add_parser("prepare-native", help="preview one device actor driven by native memory.toml")
     for name in ("memory-config", "native-cli", "cwd", "state-dir", "hooks-program", "hook-config-path"):
@@ -550,6 +566,8 @@ def main(argv=None):
     native.add_argument("--reader-codex", default="codex",
                         help="codex from PATH (default), or an absolute executable (no automatic hash pin)")
     native.add_argument("--python", default="python3")
+    native.add_argument("--offline", action="store_false", dest="acquire_selection",
+                        help="validate local declarations only; do not contact discovery or return a selection")
     native.add_argument("--reader-auth")
     native.add_argument("--workspace-adapters", type=Path,
                         help="reviewed JSON list of root/state_dir/reader_codex machinery bindings, not policy")

@@ -20,7 +20,7 @@ An optional nearest `.mneme/memory.toml` uses the same schema.
 
 For an intentionally declared store, omitted read/write grants, core/context
 switches and recall/record/maintenance switches are **true**. Top-level background
-is enabled with model `gpt-6.1-sol`, effort `medium`. These defaults do not imply store
+is enabled with model `gpt-6.2-sol`, effort `medium`. These defaults do not imply store
 discovery: a local entry or explicitly acquired catalog must declare the owner,
 and parsing never contacts or starts anything.
 Activation defaults to `workspace = "project"`; declare the activation appropriate
@@ -157,7 +157,9 @@ the new syntax through closed-field parsing rather than silently ignore policy.
 
 Project overlays add disjoint store/library names, never replace a user owner.
 They can reference user libraries and allowlist entries. Background enabled flags
-combine with AND; model/effort remain user-owned. Overlay workspace profiles can
+combine with AND; model/effort remain user-owned. Older project overlays spelling
+out the former default `gpt-6.1-sol` remain a no-op, while an explicit **user**
+pin to that model still applies. Overlay workspace profiles can
 only become stricter (`default < private < isolated`), and allowlists intersect.
 
 `[workspace]` accepts `profile`, `allow_stores` and `allow_libraries`. Omitted

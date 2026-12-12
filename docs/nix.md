@@ -77,9 +77,11 @@ The replica derivation links the CPU-only ONNX Runtime from the pinned Nixpkgs,
 without Python bindings, OpenVINO or GPU providers. `ORT_LIB_LOCATION` and
 `ORT_PREFER_DYNAMIC_LINK=1` avoid the locked `ort-sys` build script's implicit
 runtime download. Cargo's `--offline` flag alone does **not** prevent that download.
-OpenSSL/native-TLS and SQLite are explicit build/link dependencies too. The
-artifact manifest records the ONNX library path/version, requested C API version,
-source/lock identities, feature set and post-fixup executable hashes.
+The replica also supplies OpenSSL, SQLite, zstd and Oniguruma. This lets Nixpkgs
+Cargo hooks require system `libzstd.pc` and `oniguruma.pc` without a downstream
+package override. The artifact manifest records the ONNX library path/version,
+requested C API version, source/lock identities, feature set and post-fixup
+executable hashes.
 
 An existing BGE snapshot cannot be served with the hashing-only embedder, even
 for `list` or `get`: opening verifies the full embedding fingerprint. A matching

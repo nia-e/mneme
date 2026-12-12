@@ -147,6 +147,7 @@ class ActivityInstallTests(unittest.TestCase):
 
     def test_symlink_or_public_root_refused_without_repair(self):
         self.root.mkdir(mode=0o755)
+        self.root.chmod(0o755)
         with self.assertRaises(PermissionError):
             self.plan()
         self.assertEqual(self.root.stat().st_mode & 0o777, 0o755)
@@ -259,6 +260,7 @@ print('copied-activity-ok')
 
     def test_existing_config_parent_mode_is_preserved_without_weakening_root_privacy(self):
         self.config.parent.mkdir(mode=0o755)
+        self.config.parent.chmod(0o755)
         plan = self.plan()
         install.apply(plan)
         self.assertEqual(self.config.parent.stat().st_mode & 0o777, 0o755)

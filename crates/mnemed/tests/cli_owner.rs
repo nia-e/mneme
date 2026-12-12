@@ -86,6 +86,9 @@ impl Fixture {
             .env("HOME", self.root.join("home"))
             .env("XDG_DATA_HOME", self.root.join("data"))
             .env_remove("XDG_CONFIG_HOME")
+            // A real Codex session sets this even when HOME is isolated. Only
+            // tests opting into a custom device root should override the fixture.
+            .env_remove("CODEX_HOME")
             .env_remove("MNEME_DB")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

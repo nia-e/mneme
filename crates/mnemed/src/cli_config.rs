@@ -617,20 +617,35 @@ async fn call(args: &CallArgs, profile: Option<&str>) -> Result<Value, AnyErr> {
     )
     .map_err(|e| e.to_string())?;
     let outcome = match request.tool.as_str() {
-                "save/verified" => crate::cli_client::verified_configured_save(&arguments, &client, &args.store, &mut budget).await,
-                "owner_capabilities" => {
-                    client.catalog_owner_with_budget(&args.store, &mut budget).await
-                        .map(|catalog| {
-                            let features = mneme_mcp_client::CatalogView(&catalog);
-                            json!({"retag_content_guards":features.supports_retag_content_guards(),"tag_vocabulary":features.supports_list_tags()})
-                        }).map_err(|error| json!({"kind":"native","message":error.to_string()}))
-                }
-                _ => {
-                    arguments["db"] = json!(args.store);
-                    if canonical_only { client.call_owner_with_budget(&args.store, &request.tool, arguments, &mut budget).await }
-                    else { client.call_with_budget(&args.store, &request.tool, arguments, &mut budget).await }
-                }.map_err(|e| json!({"kind":"native","message":e.to_string()})),
+        "save/verified" => crate::cli_client::verified_configured_save(
+            &arguments, &client, &args.store, &mut budget
+        ).await,
+        "owner_capabilities" => client.catalog_owner_with_budget(&args.store, &mut budget).await
+            .map(|catalog| {
+                let features = mneme_mcp_client::CatalogView(&catalog);
+                json!({"retag_content_guards":features.supports_retag_content_guards(),"tag_vocabulary":features.supports_list_tags()})
+            }).map_err(|error| json!({"kind":"native","message":error.to_string()})),
+        _ => {
+            arguments["db"] = json!(args.store);
+            let result = if canonical_only {
+                client.call_owner_with_budget(&args.store, &request.tool, arguments, &mut budget).await
+            } else {
+                client.call_with_budget(&args.store, &request.tool, arguments, &mut budget).await
             };
+            result.map_err(|e| {
+                let mut error = json!({"kind":"native","message":e.to_string()});
+                if canonical_only && matches!(args.operation, BridgeOperation::Core)
+                    && request.tool == "core"
+                    && let Some(ms) = mneme_mcp_client::core_retry_after_ms(e.as_ref()) {
+                    error["core_retry_after_ms"] = json!(ms);
+                }
+                error
+            })
+        }
+    };
+    // The bridge exits after one request. Leaving its HTTP session to expire
+    // can evict long-lived peers from the owner's bounded session table.
+    client.close_with_budget(&budget).await;
     let mut result = json!({"schema":"mneme.config-call.v1","selection_digest":digest,"store":args.store,"work":{"decoded_bytes":budget.bytes_used(),"native_seconds":budget.elapsed().as_secs_f64()}});
     match outcome {
         Ok(value) => {

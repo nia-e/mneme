@@ -43,6 +43,7 @@ class MiscConfigTests(unittest.TestCase):
         self.assertNotIn("project_root", self.static)
         self.assertNotIn("workspace_binding", self.static)
         self.assertEqual(self.static["memory_scope"], "misc")
+        self.assertEqual(self.static["reader_model"], "gpt-6.2-sol")
         self.assertEqual(self.prepared["installation"], "not performed")
         self.assertEqual(self.prepared["service"], "not contacted")
         self.assertFalse((self.base / "state").exists())

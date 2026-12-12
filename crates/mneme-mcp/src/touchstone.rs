@@ -10,7 +10,7 @@ pub(crate) fn prepare_list(raw: &Value) -> Result<PreparedList, AnyErr> {
         .clone();
     if let Some(db) = input.get("db") {
         let db = db.as_str().ok_or("list db must be a string")?;
-        if db.is_empty() || db.len() > 256 || db.trim() != db || db.chars().any(char::is_control) {
+        if !crate::valid_owner_alias(db) {
             return Err("list db must be 1..=256 UTF-8 bytes, trimmed, without controls".into());
         }
     }

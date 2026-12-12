@@ -1,5 +1,5 @@
 //! Authored-reference discovery and compact projection from frozen anchors.
-//! This owner keeps read admission, record/health caches and its scheduler
+//! This owner keeps read admission, view/health caches and its scheduler
 //! together, independently of learned association edges and semantic ranking.
 
 #[cfg(test)]
@@ -115,7 +115,6 @@ async fn project_touchstone(
     reader: &impl TouchstoneReader,
     record: &TouchstoneRecord,
     original: &BTreeSet<NodeId>,
-    direct: bool,
     origin: TouchstoneOrigin,
     coverage: &mut TouchstoneRetrieval,
     health: &mut BTreeMap<NodeId, Option<SummarySnapshot>>,
@@ -124,6 +123,7 @@ async fn project_touchstone(
     // Leave room for the author's own note, rather than reserving the full
     // immutable record. Large subjects/origin unions still pack atomically.
     const COMPACT_REFERENCE_BYTES: usize = 1024;
+    let direct = matches!(origin, TouchstoneOrigin::Direct);
     let total = u32::try_from(record.references().len())
         .map_err(|_| Error::Backend("touchstone reference collection exceeds u32".into()))?;
     let mut view = TouchstoneView::new(
@@ -253,11 +253,21 @@ pub(super) async fn compose_touchstones(
         }
         work.push_back(Work::Referrers(id, None));
     }
-    let mut records = BTreeMap::<NodeId, Option<TouchstoneRecord>>::new();
+    // The projected view suffices for every later origin; don't keep a second
+    // copy of the complete historical record. Cache misses separately.
+    let mut missing_owners = BTreeSet::new();
     let mut health = BTreeMap::new();
     let mut examined = BTreeSet::new();
     let mut incoming_indices = BTreeMap::<NodeId, usize>::new();
     while let Some(job) = work.pop_front() {
+        // An earlier anchor may already have discovered this direct hit as
+        // a referrer. Re-reading it would spend another slot and erase origins.
+        if let Work::Owner(id) = job
+            && (output.views.contains_key(&id) || missing_owners.contains(&id))
+        {
+            examined.insert(id);
+            continue;
+        }
         if !admit_touchstone_read(&mut output.coverage, deadline) {
             break;
         }
@@ -271,7 +281,6 @@ pub(super) async fn compose_touchstones(
                             reader,
                             &record,
                             &original,
-                            true,
                             TouchstoneOrigin::Direct,
                             &mut output.coverage,
                             &mut health,
@@ -279,10 +288,9 @@ pub(super) async fn compose_touchstones(
                         )
                         .await?;
                         output.views.insert(id, view);
-                        records.insert(id, Some(record));
                     }
                     Ok(None) => {
-                        records.insert(id, None);
+                        missing_owners.insert(id);
                     }
                     Err(reason) => {
                         output.coverage.stop_reason.get_or_insert(reason);
@@ -321,6 +329,7 @@ pub(super) async fn compose_touchstones(
                         continue;
                     }
                     let owner = header.id;
+                    let is_direct = direct.contains(&owner);
                     let origin = TouchstoneOrigin::Referrer { anchor_id: id };
                     if let Some(view) = output.views.get_mut(&owner) {
                         view.origins.push(origin);
@@ -331,26 +340,24 @@ pub(super) async fn compose_touchstones(
                             view.origins.clone(),
                         )?;
                     } else {
-                        let record = if let Some(record) = records.get(&owner) {
-                            record.clone()
-                        } else {
-                            if !admit_touchstone_read(&mut output.coverage, deadline) {
+                        if missing_owners.contains(&owner) {
+                            output.coverage.further_tail_unknown = true;
+                            continue;
+                        }
+                        if !admit_touchstone_read(&mut output.coverage, deadline) {
+                            break;
+                        }
+                        output.coverage.record_reads += 1;
+                        let record = match touchstone_read(deadline, reader.record(owner)).await {
+                            Ok(record) => record,
+                            Err(reason) => {
+                                output.coverage.stop_reason.get_or_insert(reason);
+                                output.coverage.further_tail_unknown = true;
                                 break;
                             }
-                            output.coverage.record_reads += 1;
-                            let record = match touchstone_read(deadline, reader.record(owner)).await
-                            {
-                                Ok(record) => record,
-                                Err(reason) => {
-                                    output.coverage.stop_reason.get_or_insert(reason);
-                                    output.coverage.further_tail_unknown = true;
-                                    break;
-                                }
-                            };
-                            records.insert(owner, record.clone());
-                            record
                         };
                         let Some(record) = record else {
+                            missing_owners.insert(owner);
                             output.coverage.further_tail_unknown = true;
                             continue;
                         };
@@ -360,19 +367,24 @@ pub(super) async fn compose_touchstones(
                             )
                             .into());
                         }
+                        // Size references with the same initial origin as an
+                        // owner-first lookup, regardless of anchor order.
                         let mut view = project_touchstone(
                             reader,
                             &record,
                             &original,
-                            direct.contains(&owner),
-                            origin,
+                            if is_direct {
+                                TouchstoneOrigin::Direct
+                            } else {
+                                origin.clone()
+                            },
                             &mut output.coverage,
                             &mut health,
                             deadline,
                         )
                         .await?;
-                        if direct.contains(&owner) {
-                            view.origins.push(TouchstoneOrigin::Direct);
+                        if is_direct {
+                            view.origins.push(origin);
                             view = TouchstoneView::new(
                                 view.subject.clone(),
                                 view.references.clone(),
@@ -382,7 +394,7 @@ pub(super) async fn compose_touchstones(
                         }
                         output.views.insert(owner, view);
                     }
-                    if !direct.contains(&owner) {
+                    if !is_direct {
                         if let Some(&index) = incoming_indices.get(&owner) {
                             output.incoming[index] = PrimaryInputCard::new(
                                 owner,

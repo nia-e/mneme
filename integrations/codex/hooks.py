@@ -26,6 +26,7 @@ import sys
 import time
 from typing import Any
 from profile import select_for_cwd
+from capture_source import CODEX_START_SOURCES
 import host_files
 from host_platform import checkpoint_command as render_checkpoint_command
 from reader_contract import (EPISODE_FIELDS as EPISODE_CARD_FIELDS,
@@ -179,7 +180,7 @@ def _read_event(stream) -> dict[str, Any] | None:
     if (name not in ("SessionStart", "SessionEnd") and not _valid_id(projected.get("turn_id"))
             or (projected.get("turn_id") is not None and not _valid_id(projected["turn_id"]))):
         raise HookInputError("invalid_event")
-    if name == "SessionStart" and projected.get("source") not in ("startup", "resume", "clear", "compact"):
+    if name == "SessionStart" and projected.get("source") not in CODEX_START_SOURCES:
         return None
     if name == "UserPromptSubmit" and "prompt" not in projected:
         raise HookInputError("invalid_event")
@@ -1064,7 +1065,7 @@ def _handle_shadow(event: dict[str, Any], config: dict[str, Any]) -> dict[str, A
     if not _valid_id(session_id):
         return {}
     if name == "SessionStart":
-        if event.get("source") not in ("startup", "resume", "clear", "compact"):
+        if event.get("source") not in CODEX_START_SOURCES:
             return {}
         def reset(data, _now):
             data["context_epoch"] += 1
@@ -1373,7 +1374,7 @@ def _handle_async(event: dict[str, Any], config: dict[str, Any],
             pass
         return {}
     if name == "SessionStart":
-        if event.get("source") not in ("startup", "resume", "clear", "compact"):
+        if event.get("source") not in CODEX_START_SOURCES:
             return {}
         try:
             _reader_worker().reset(config, session_id)
@@ -1564,7 +1565,7 @@ def _activity_lifecycle(event, config, at=None):
     """
     name = event.get("hook_event_name")
     source = event.get("source") if name == "SessionStart" else None
-    outcome = source if source in ("startup", "resume", "clear", "compact") else {
+    outcome = source if source in CODEX_START_SOURCES else {
         "Stop": "stop", "Interrupt": "interrupt", "SessionEnd": "end"}.get(name)
     turn = event.get("turn_id")
     origin = {"turn": turn, "generation": None, "context_generation": None,
@@ -1719,7 +1720,7 @@ def _handle_event(event: Any, config: dict[str, Any], *, reader_background: bool
         return _handle_shadow(event, config)
     name = event.get("hook_event_name")
     if name == "SessionStart":
-        if event.get("source") not in ("startup", "resume", "clear", "compact"):
+        if event.get("source") not in CODEX_START_SOURCES:
             return {}
         session_id = event.get("session_id")
         if config["recall_mode"] == "automatic" and _valid_id(session_id):

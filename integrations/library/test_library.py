@@ -129,6 +129,19 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(self._register())
         self.assertEqual([p.read_bytes() for p in paths], before)
 
+    def test_registration_cannot_announce_same_database_under_a_second_project(self):
+        self.assertTrue(self._register())
+        second = self.root / "different-project"
+        second.mkdir()
+        paths = [self.owner_config, self.owner / "catalog.json", library._publisher_path(self.owner_config)]
+        before = [p.read_bytes() for p in paths]
+        with self.assertRaisesRegex(library.LibraryError, "identity conflict"):
+            self._register(root=second, owner_endpoint="http://127.0.0.1:18002")
+        if not library.host_files.WINDOWS:
+            with self.assertRaisesRegex(library.LibraryError, "identity conflict"):
+                library.enroll_project(self.owner_config, second, "DB1")
+        self.assertEqual([p.read_bytes() for p in paths], before)
+
     def test_local_registration_refuses_exclusions_and_invalid_admission_without_config(self):
         config = self.root / "absent-library" / "library.json"
         for mode in ("private", "isolated"):

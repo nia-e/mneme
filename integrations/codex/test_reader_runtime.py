@@ -51,7 +51,8 @@ for line in sys.stdin:
     elif method == "thread/start":
         thread_no += 1
         send({"id": request_id, "result": {"thread": {"id": "thread-" + str(thread_no),
-               "ephemeral": True}, "model": "gpt-6.1-sol", "approvalPolicy": "never",
+               "ephemeral": True}, "model": "gpt-6.1-sol" if mode == "mismatch" else params["model"],
+               "approvalPolicy": "never",
                "instructionSources": []}})
     elif method == "turn/start":
         turn_no += 1
@@ -145,7 +146,7 @@ class ReaderRuntimeTest(unittest.TestCase):
         self.trace = self.root / "trace"
         self.config = {"reader_codex": str(self.codex),
                        "reader_codex_sha256": hashlib.sha256(self.codex.read_bytes()).hexdigest(),
-                       "reader_model": "gpt-6.1-sol", "librarian_effort":"medium", "reader_auth": str(self.auth)}
+                       "reader_model": "gpt-6.2-sol", "librarian_effort":"medium", "reader_auth": str(self.auth)}
         self.dialogue = [{"role": "user", "text": "Please send Caper's revision A batch without yesterday's leftovers."}]
         self.cards = [{"id": "c1", "summary": "Clear queue before submitting revision A batches.",
                        "source": "fixture://c1", "fingerprint": "one"},
@@ -431,8 +432,8 @@ class ReaderRuntimeTest(unittest.TestCase):
             self.assertEqual([r['reason'] for r in receipts],['selected','matched','proposed','selected'])
             starts=[r['params'] for r in self.rows() if r['method']=='thread/start']
             turns=[r for r in self.rows() if r['method']=='turn/start']
-            self.assertTrue(all(r['model']=='gpt-6.1-sol' for r in starts))
-            self.assertTrue(all(r['params']['model']=='gpt-6.1-sol' and r['params']['effort']==effort for r in turns))
+            self.assertTrue(all(r['model']=='gpt-6.2-sol' for r in starts))
+            self.assertTrue(all(r['params']['model']=='gpt-6.2-sol' and r['params']['effort']==effort for r in turns))
             self.assertEqual([r['thread'] for r in turns],['thread-1','thread-2','thread-3','thread-1'])
             self.assertTrue(all(r['usage']['cached_input_tokens']==20 and r['usage']['reasoning_output_tokens']==4 for r in receipts))
 
@@ -444,7 +445,7 @@ class ReaderRuntimeTest(unittest.TestCase):
                     self.assertEqual(result['reason'],'invalid_config')
                     self.assertFalse(result['provider_attempt'])
                 process.assert_not_called()
-        config={**self.config,'librarian_effort':'low'}
+        config={**self.config,'librarian_effort':'low','reader_model':'gpt-6.1-sol'}
         with ReaderRuntime(config,self.root/'scratch') as runtime:
             config['librarian_effort']='high';config['reader_model']='gpt-5.6-sol'
             self.assertEqual(runtime.select(self.dialogue,self.cards)['reason'],'selected')
@@ -453,8 +454,8 @@ class ReaderRuntimeTest(unittest.TestCase):
         self.assertEqual(turn['effort'],'low');self.assertEqual(turn['model'],'gpt-6.1-sol')
 
     def test_provider_reported_model_mismatch_refuses_without_turn_or_fallback(self):
-        self.codex.write_text(self.codex.read_text().replace('"model": "gpt-6.1-sol"','"model": "gpt-5.6-sol"'))
-        self.config['reader_codex_sha256']=hashlib.sha256(self.codex.read_bytes()).hexdigest()
+        # Even the other *supported* model is not a valid fallback for this pin.
+        os.environ["FAKE_MODE"] = "mismatch"
         with ReaderRuntime(self.config,self.root/'scratch') as runtime:
             result=runtime.select(self.dialogue,self.cards)
         self.assertEqual(result['reason'],'thread_contract')
@@ -1216,7 +1217,7 @@ class ReaderRuntimeTest(unittest.TestCase):
         for key in ("CODEX_API_KEY", "OPENAI_API_KEY", "XDG_CONFIG_HOME"):
             self.assertNotIn(key, env)
         disabled = [argv[i+1] for i, item in enumerate(argv[:-1]) if item == "--disable"]
-        for feature in ("hooks","memories","multi_agent","shell_tool","plugins","apps",
+        for feature in ("hooks","memories","multi_agent","shell_tool","shell_snapshot","plugins","apps",
                         "browser_use","computer_use","skill_search"):
             self.assertIn(feature, disabled)
 
@@ -1224,6 +1225,7 @@ class ReaderRuntimeTest(unittest.TestCase):
     def test_existing_unix_scratch_keeps_mode_and_private_child(self):
         scratch = self.root / "existing-scratch"
         scratch.mkdir(mode=0o755)
+        scratch.chmod(0o755)
         with ReaderRuntime(self.config, scratch) as runtime:
             result = runtime.select(self.dialogue, self.cards)
             self.assertEqual(result["reason"], "selected")

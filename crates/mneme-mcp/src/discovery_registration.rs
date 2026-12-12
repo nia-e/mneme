@@ -32,9 +32,9 @@ impl Request {
             return Err("discovery_register request exceeds its bounded registration size".into());
         }
         let wire: Wire = serde_json::from_value(arguments.clone())?;
-        if wire.db.is_empty() || wire.db.chars().count() > 256 {
+        if !crate::valid_owner_alias(&wire.db) {
             return Err(
-                "discovery_register db must be a nonempty owner alias of at most 256 characters"
+                "discovery_register db must be 1..=256 UTF-8 bytes, trimmed, without controls"
                     .into(),
             );
         }

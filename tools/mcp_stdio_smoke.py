@@ -124,14 +124,12 @@ def expected_catalog(profile: str) -> set[str]:
     if profile in {"receipt-grounded", "curator", "operator"}:
         tools.add("reflect")
     if profile in {"curator", "operator"}:
-        tools.update({"save", "ingest", "capture", "retag", "link", "contradict"})
+        tools.update({"save", "ingest", "capture", "retag", "edit_body", "edit_summary", "link", "contradict"})
     if profile == "operator":
         tools.update(
             {
                 "discovery_register",
                 "snapshot_create",
-                "edit_body",
-                "edit_summary",
                 "forget",
                 "supersede",
                 "reconcile",
@@ -156,13 +154,11 @@ def denied_probe(profile: str) -> tuple[str, dict[str, Any], str]:
         )
     if profile == "curator":
         return (
-            "edit_summary",
+            "forget",
             {
                 "db": "does-not-exist",
                 "expected_db_id": valid_id,
                 "id": valid_id,
-                "expected_snapshot_sha256": "a" * 64,
-                "summary": "capability probe",
             },
             "capability profile",
         )
